@@ -34,7 +34,8 @@ small{opacity:.7}
     <button id="openUpg">Upgrades</button><button id="openBld">Ship</button><button id="openSave">Save</button></div>
   <div id="songs"></div>
   <div>Difficulty <select id="tier"><option>easy</option><option selected>normal</option><option>elite</option></select>
-   &nbsp;Latency <input id="cal" type="number" value="0" step="10" style="width:80px"> ms</div>
+   &nbsp;Latency <input id="cal" type="number" value="0" step="10" style="width:80px"> ms
+   &nbsp;<label><input type="checkbox" id="ghostToggle" checked> Show ghost</label></div>
   <button id="go">Start</button>
   <small>Move mouse / drag finger / A-D or arrows to steer left-right (instant) · Space / click / PULSE button for pulses · silences = flip special · add ?bot=1 for autoplay, ?2d=1 to force the flat gray-box</small>
   <div id="msg"></div><div id="log"></div>
@@ -87,6 +88,9 @@ let lvl=2,hitRun=0,lastHits=0,lastMiss=0,failT=null,graceUntil=0,lastLvl=-1;   /
 let mom=[];   // cinematic moments for this run (D-20), planned in begin()
 let world=RESPROG.WORLDS[0], state='menu', run=null, cm=null, man=null, aud=null, clock=null, bot=null, lastF=0,lastT=0, hollowUntil=0, flash=0, burst=0, lastDt=0;
 let ghostPath=null, ghostSamples=[];
+let showGhost=localStorage.getItem('res_showGhost')!=='0';
+$('ghostToggle').checked=showGhost;
+$('ghostToggle').onchange=()=>{showGhost=$('ghostToggle').checked;localStorage.setItem('res_showGhost',showGhost?'1':'0')};
 
 /* ---------- 3D (profiles/hd): try to init once, up front; never blocks the menu or play ---------- */
 const FORCE2D=/[?&]2d=1/.test(location.search);
@@ -317,7 +321,7 @@ function drawShip(X,Y,S,pitch,roll,alpha){
 const DMAX=1.6, FAR=0.45;   // [TUNE]
 function S(d){return 1-(1-FAR)*Math.min(Math.max(d,0),DMAX)/DMAX}
 function P(c,d,x){const dd=Math.min(Math.max(d,0),DMAX);const s=S(dd),y=c.sy-(c.sy-c.hy)*(dd/DMAX);return{x:c.cx+x*c.rw*s,y,s}}
-function draw2D(t,cam,cp,op){
+function draw2D(t,cam,cp,op,gp){
   g.fillStyle='#0b0d12';g.fillRect(0,0,W,H);
   const c=corrCam(cam);c.cx+=cp.yaw*W;
   g.save();g.translate(W/2,H/2);g.rotate(-Math.sin(run.roll)*.06*cam+cp.roll);g.translate(-W/2,-H/2);   // slight bank during barrel rolls
@@ -351,7 +355,7 @@ function draw2D(t,cam,cp,op){
   // flip / landing burst on the road
   if(burst>0){const b=P(c,0,run.ship.x),sc2=1+cam*1.6;g.strokeStyle=`rgba(255,255,255,${burst})`;g.lineWidth=3;g.beginPath();g.ellipse(b.x,b.y+6,(30+(1-burst)*120)*sc2,(30+(1-burst)*120)*sc2*.3,0,0,7);g.stroke()}
   // ghost: translucent ship at the best run's position for this moment (Game Sheet §8: "a live difference")
-  if(ghostPath){const gx=RESPROG.ghostX(ghostPath,t);if(gx!=null){const gp=P(c,0,gx);drawShip(gp.x,gp.y-10,11,0,0,.3)}}
+  if(gp){const gx=RESPROG.ghostX(gp,t);if(gx!=null){const pt=P(c,0,gx);drawShip(pt.x,pt.y-10,11,0,0,.3)}}
   // ship: bigger and nearer while the camera is close, hops off the road during each flip
   const ease=op*op*(3-2*op);   // 0..1, smooth
   const sh0=P(c,0,run.ship.x), sh={x:sh0.x,y:lerp(sh0.y,c.hy+6,ease)};
@@ -363,9 +367,9 @@ function draw2D(t,cam,cp,op){
 function draw(t){
   g.clearRect(0,0,W,H);
   const cam=run.cam,cp=CINE.pose(mom,t),op=outroP(t);
-  const gx=ghostPath?RESPROG.ghostX(ghostPath,t):null;
-  if(RES3D_ON)RES3D.render({run,cm,t,cp,cam,op,dt:lastDt,ghostPath});
-  else draw2D(t,cam,cp,op);
+  const gp=showGhost?ghostPath:null, gx=gp?RESPROG.ghostX(gp,t):null;
+  if(RES3D_ON)RES3D.render({run,cm,t,cp,cam,op,dt:lastDt,ghostPath:gp});
+  else draw2D(t,cam,cp,op,gp);
 
   g.fillStyle='#d7dbe6';g.textAlign='left';g.font='13px system-ui';
   const lead=cm.startMark-t;g.fillText(`${cm.title}  ${t<cm.startMark?'lead-in '+lead.toFixed(1)+'s':fmt(t-cm.startMark)}`,12,34);
