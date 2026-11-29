@@ -1,21 +1,28 @@
 /* RESONANCE profiles/hd/render3d.js — real Three.js renderer wired to the W3 ship kit (ships_manifest.json)
-   and the W4 environment kit (env_manifest.json). Additive and optional: index.html tries to init this; if it
-   throws (no WebGL, a GLB 404s, a slow network) the game falls back to the existing core/cine.js 2D gray-box
-   renderer and keeps playing — 3D must never block play, same rule as audio.
+   and the W4 environment kit (env_manifest.json) for the silence set pieces. Additive and optional: index.html
+   tries to init this; if it throws (no WebGL, a GLB 404s, a slow network) the game falls back to the existing
+   core/cine.js 2D gray-box renderer and keeps playing — 3D must never block play, same rule as audio.
 
    Pivot convention: pivot_local in ships_manifest.json is in Blender's Z-up axes (a custom property set before
    each piece was exported). Every GLB was exported with each piece's own origin at world (0,0,0) first, using
    Blender's glTF exporter, which converts Blender -> glTF (Y-up) as (x, z, -y). bToThree() below applies the
-   same conversion to pivot_local so a piece's mesh (already in glTF axes) lines up with its pivot position. */
+   same conversion to pivot_local so a piece's mesh (already in glTF axes) lines up with its pivot position.
+
+   v2 changes (first playtest feedback): the assembled ship faced backwards (engine toward the camera) — fixed
+   with a constant 180° yaw baked into a "rig" group so it doesn't fight the per-frame pitch/roll. The ghost
+   ship was too big/opaque and blocked play — shrunk and faded further. The GLB road tiles made the ship look
+   "eaten" by the road surface — replaced with a translucent hover-road (procedural, no GLB) and the ship/ghost
+   now hover a bit above it. */
 (function (root) {
-  const SHIPS_MANIFEST = 'ships_manifest.json', ENV_MANIFEST = 'env_manifest.json';
+  const ENV_MANIFEST = 'env_manifest.json', SHIPS_MANIFEST = 'ships_manifest.json';
   const SLOTS = ['HULL', 'WING_L', 'WING_R', 'ENGINE', 'POD_L', 'POD_R', 'TRAIL', 'DECAL'];
-  const ROAD_HALF_W = 7.2;        // playable half-width in world units (road mesh is 18u wide; leaves a margin)
-  const ROAD_SEG_LEN = 40;        // matches ENV_ROAD_STRAIGHT_01 / ENV_ROAD_WIDEN_01 (W4 handoff)
-  const ROAD_SEGS = 8;            // pooled segments, recycled -> an endless road
+  const ROAD_HALF_W = 7.2;        // playable half-width in world units
+  const ROAD_SEG_LEN = 40;        // tile length; purely visual, independent of the GLB road kit now
+  const ROAD_SEGS = 8;            // pooled segments, recycled -> an endless hover-road
   const ROAD_SPEED = 26;          // [TUNE] cosmetic scroll speed only, same spirit as the 2D beat-lines
   const LOOK_Z = 150, DMAX = 1.6, LOOK = 2.0; // DMAX/LOOK must match the values used in index.html's 2D path
-  const GHOST_ALPHA = 0.32;
+  const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4; // clearance above the translucent road so neither ship sinks into it
+  const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5; // v2: smaller and fainter so it stops competing with real play
   const SIL_KEYS = ['nebula', 'ringed_planet', 'light_creature']; // cycles by flight index, one per silence/outro
 
   function bToThree(v) { return new THREE.Vector3(v[0], v[2], -v[1]); }
@@ -56,9 +63,9 @@
       this.cueGroup = new THREE.Group(); this.silenceGroup = new THREE.Group();
       [this.roadGroup, this.silenceGroup, this.cueGroup, this.shipGroup, this.ghostGroup].forEach(gr => this.scene.add(gr));
 
-      const [ships, env] = await Promise.all([getJSON(SHIPS_MANIFEST), getJSON(ENV_MANIFEST)]);
-      this.ships = ships; this.env = env;
-      await this._buildRoad().catch(e => console.warn('road load failed', e));
+      this.env = await getJSON(ENV_MANIFEST).catch(e => { console.warn('env manifest failed (silence pieces will be skipped)', e); return { pieces: {} }; });
+      this.ships = await getJSON(SHIPS_MANIFEST);
+      this._buildRoad();
       this.resize(innerWidth, innerHeight);
       this.ready = true; this.active = true;
     },
@@ -82,10 +89,16 @@
       return o;
     },
 
-    /* equipped: save.parts.equipped, e.g. {HULL:'gemini:HULL', WING_L:'halo:WING_L', ...} (ship builder, W5) */
+    /* equipped: save.parts.equipped, e.g. {HULL:'gemini:HULL', WING_L:'halo:WING_L', ...} (ship builder, W5).
+       Parts load into an inner "rig" group so a one-time facing fix (rotation.y) never fights the per-frame
+       pitch/roll/position the main render loop sets directly on shipGroup/ghostGroup. */
     async buildShip(equipped, ghost) {
-      const group = ghost ? this.ghostGroup : this.shipGroup;
-      while (group.children.length) group.remove(group.children[0]);
+      const container = ghost ? this.ghostGroup : this.shipGroup;
+      while (container.children.length) container.remove(container.children[0]);
+      const rig = new THREE.Group();
+      rig.rotation.y = Math.PI; // v2 fix: the assembled ship faced backwards (engine forward) — flip once, here
+      if (ghost) rig.scale.setScalar(GHOST_SCALE);
+      container.add(rig);
       const tasks = SLOTS.map(async slot => {
         const id = (equipped && equipped[slot]) || 'gemini:' + slot;
         const ship = id.split(':')[0];
@@ -96,18 +109,35 @@
         if (!scene) return;
         const piece = this._clone(scene, ghost);
         piece.position.copy(bToThree(def.pivot_local || [0, 0, 0]));
-        group.add(piece);
+        rig.add(piece);
       });
       await Promise.allSettled(tasks);
       if (!ghost) this._shipReady = true;
     },
 
-    async _buildRoad() {
-      const pick = i => this.env.pieces[(i % 5 === 4) ? 'road_widen' : 'road_straight'];
+    /* v2: the GLB road_straight/road_widen tiles visually "ate" the ship (opaque, same height). Replaced with a
+       translucent hover-road: a faint plane plus neon edge lines and a dashed centre line, no GLB involved —
+       easy to swap back to (or mix with) the real W4 road kit later once there's a look everyone likes. */
+    _buildRoad() {
+      const w = ROAD_HALF_W * 2;
+      const mkTile = () => {
+        const g = new THREE.Group();
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, ROAD_SEG_LEN),
+          new THREE.MeshBasicMaterial({ color: 0x1b2030, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+        plane.rotation.x = -Math.PI / 2; g.add(plane);
+        const edgeMat = new THREE.LineBasicMaterial({ color: 0x7cf, transparent: true, opacity: 0.55 });
+        [-1, 1].forEach(side => {
+          const pts = [new THREE.Vector3(side * w / 2, 0.02, -ROAD_SEG_LEN / 2), new THREE.Vector3(side * w / 2, 0.02, ROAD_SEG_LEN / 2)];
+          g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), edgeMat));
+        });
+        const dash = new THREE.Line(new THREE.BufferGeometry().setFromPoints(
+          [new THREE.Vector3(0, 0.02, -ROAD_SEG_LEN / 2), new THREE.Vector3(0, 0.02, ROAD_SEG_LEN / 2)]),
+          new THREE.LineDashedMaterial({ color: 0x5a6688, dashSize: 1.4, gapSize: 1.2, transparent: true, opacity: 0.5 }));
+        dash.computeLineDistances(); g.add(dash);
+        return g;
+      };
       for (let i = 0; i < ROAD_SEGS; i++) {
-        const def = pick(i), scene = def && await this._load((def[this.profile] || def.hd).glb);
-        const tile = scene ? this._clone(scene, false) : new THREE.Group();
-        tile.position.set(0, 0, -i * ROAD_SEG_LEN);
+        const tile = mkTile(); tile.position.set(0, 0, -i * ROAD_SEG_LEN);
         this.roadGroup.add(tile); this._roadTiles.push(tile);
       }
     },
@@ -145,14 +175,14 @@
       if (this._shipReady) {
         this.shipGroup.visible = true;
         this.shipGroup.position.x = run.ship.x * ROAD_HALF_W * 0.82;
-        this.shipGroup.position.y = run.lift * 2.4;
+        this.shipGroup.position.y = HOVER_SHIP + run.lift * 2.4;
         this.shipGroup.rotation.set(run.pitch, 0, run.roll);
       } else this.shipGroup.visible = false;
 
       let gx = null;
       if (ghostPath) gx = RESPROG.ghostX(ghostPath, t);
       if (gx != null && this.ghostGroup.children.length) {
-        this.ghostGroup.visible = true; this.ghostGroup.position.set(gx * ROAD_HALF_W * 0.82, 0.2, 0);
+        this.ghostGroup.visible = true; this.ghostGroup.position.set(gx * ROAD_HALF_W * 0.82, HOVER_GHOST, 0);
       } else this.ghostGroup.visible = false;
 
       // chase camera: pulls in close during flights/flips (cam 0..1); D-20 cinematics add a small yaw/roll on top
@@ -181,8 +211,8 @@
       for (let i = Math.max(0, run.next - 8); i < cues.length; i++) {
         const q = cues[i], d = (q.t - t) / LOOK; if (d > DMAX) break; if (d < -0.2) continue;
         const z = -Math.max(d, 0) / DMAX * LOOK_Z, alpha = d < 0 ? Math.max(0, 1 + d * 5) : 1;
-        if (q.type === 'ring') { const mesh = this._ring(q.state); mesh.position.set(q.x * ROAD_HALF_W * 0.82, 0.6, z); mesh.material.opacity = alpha; }
-        else { const mesh = this._gate(q.state); mesh.position.set(0, 0.6, z); mesh.material.opacity = alpha; }
+        if (q.type === 'ring') { const mesh = this._ring(q.state); mesh.position.set(q.x * ROAD_HALF_W * 0.82, HOVER_SHIP, z); mesh.material.opacity = alpha; }
+        else { const mesh = this._gate(q.state); mesh.position.set(0, HOVER_SHIP, z); mesh.material.opacity = alpha; }
       }
       this.renderer.render(this.scene, this.camera);
     }
