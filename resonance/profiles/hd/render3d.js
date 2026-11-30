@@ -38,7 +38,7 @@
   async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); }
 
   const RES3D = {
-    active: false, ready: false, profile: 'hd',
+    active: false, ready: false, profile: 'hd', portrait: false,
     scene: null, camera: null, renderer: null, ships: null, env: null,
     shipGroup: null, ghostGroup: null, roadGroup: null, cueGroup: null, silenceGroup: null,
     _cache: {}, _loader: null, _roadTiles: [], _ringPool: [], _gatePool: [], _silencePieces: {}, _silenceActive: null,
@@ -72,7 +72,13 @@
 
     resize(w, h) {
       if (!this.renderer) return;
-      this.renderer.setSize(w, h, false); this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h, false);
+      // portrait phones are narrow: a fixed FOV reads as "zoomed in" because the *horizontal* FOV shrinks with
+      // the aspect ratio even though the vertical one doesn't — widen the FOV and back off a bit to compensate,
+      // same idea as 05_BLENDER_KIT's "portrait gets its own camera" note for the 2D path.
+      this.portrait = h > w;
+      this.camera.fov = this.portrait ? 76 : 58;
+      this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix();
     },
 
     async _load(path) {
@@ -186,7 +192,8 @@
       } else this.ghostGroup.visible = false;
 
       // chase camera: pulls in close during flights/flips (cam 0..1); D-20 cinematics add a small yaw/roll on top
-      const dist = 14 - 6 * cam, height = 4.6 - 1.2 * cam;
+      const base = this.portrait ? { dist: 21, height: 6.6 } : { dist: 14, height: 4.6 }; // zoom out further on phones
+      const dist = base.dist - 6 * cam, height = base.height - 1.2 * cam;
       this.camera.position.set(this.shipGroup.position.x * 0.35 + (cp ? cp.yaw * 10 : 0), height, dist * (1 - 0.3 * (op || 0)));
       this.camera.rotation.z = -run.roll * 0.2 * cam + (cp ? cp.roll : 0);
       this.camera.lookAt(this.shipGroup.position.x * 0.2, 1.2, -18 * (1 - 0.4 * cam));
