@@ -104,9 +104,22 @@ if(!FORCE2D && window.RES3D){
 } else {$('c3d').style.display='none';log('3d off (?2d=1)')}
 
 /* ---------- audio director: chunk streaming on AudioContext clock, 3-band hollow mix ---------- */
+/* Mobile audio unlock: iOS/Android only allow creating+resuming an AudioContext while still inside the call
+   stack of a real user gesture (click/touch/key). Any `await` on a network fetch before that point (cuemap.json,
+   manifest.json...) yields to the event loop and the gesture "expires", so the context stays suspended forever
+   with no error — exactly the silent-on-mobile symptom. ensureAudioCtx() is called as the very first line of
+   begin(), synchronously, before any await, and the same context is re-used run to run. */
+let audioCtx=null;
+function ensureAudioCtx(){
+  if(!audioCtx||audioCtx.state==='closed'){const C=window.AudioContext||window.webkitAudioContext;audioCtx=new C();
+    try{if('audioSession' in navigator)navigator.audioSession.type='playback'}catch(e){}}
+  const p=audioCtx.resume();if(p&&p.catch)p.catch(()=>{});
+  return audioCtx;
+}
+addEventListener('pointerdown',ensureAudioCtx,{once:true});addEventListener('keydown',ensureAudioCtx,{once:true});
 class Audio3{
-  constructor(w,m,musicStart){this.w=w;this.m=m;this.ms=musicStart;this.buf={};this.sched={};this.ok=true;
-    const C=window.AudioContext||window.webkitAudioContext;this.ctx=new C();
+  constructor(w,m,musicStart,ctx){this.w=w;this.m=m;this.ms=musicStart;this.buf={};this.sched={};this.ok=true;
+    this.ctx=ctx||ensureAudioCtx();
     const x=this.ctx,bus=x.createGain(),mk=(t,f)=>{const n=x.createBiquadFilter();n.type=t;n.frequency.value=f;n.Q.value=.707;return n};
     this.master=x.createGain();this.gL=x.createGain();this.gM=x.createGain();this.gH=x.createGain();
     bus.connect(mk('lowpass',200)).connect(this.gL);
@@ -127,8 +140,9 @@ class Audio3{
   hollow(untilSongT){const x=this.ctx,t=x.currentTime;
     [this.gM,this.gH].forEach(g=>{g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,0.03);
       g.gain.setTargetAtTime(1,Math.max(t+0.1,this.T0+(untilSongT-this.ms)),0.05)})}
-  fade(){const t=this.ctx.currentTime;this.master.gain.setTargetAtTime(0,t,0.5);setTimeout(()=>this.ctx.close().catch(()=>{}),2500)}
-  stop(){try{this.ctx.close()}catch(e){}}
+  fade(){const t=this.ctx.currentTime;this.master.gain.setTargetAtTime(0,t,0.5);
+    setTimeout(()=>{this.ctx.close().catch(()=>{});if(audioCtx===this.ctx)audioCtx=null},2500)}
+  stop(){try{this.ctx.close()}catch(e){}if(audioCtx===this.ctx)audioCtx=null}
 }
 
 /* ---------- input ---------- */
@@ -212,6 +226,7 @@ log('menu ok');
 
 async function getJSON(u){const r=await fetch(u);const x=await r.text();try{return JSON.parse(x)}catch(e){throw new Error('Cannot load '+new URL(u,location.href).href+' (HTTP '+r.status+'): not JSON. Is the file deployed there?')}}
 async function begin(){
+  const ctx0=ensureAudioCtx();   // must happen before any await — see note above the Audio3 class
   if(!save.songs[world].unlocked){$('msg').textContent='That song is locked.';return}
   $('msg').textContent='Loading…';
   cm=await getJSON(`cuemaps/${world}.json`);man=(await getJSON('audio/manifest.json'))[world];
@@ -223,7 +238,7 @@ async function begin(){
   bot=BOT?RES.makeBot(run,0.9,3):null;hollowUntil=0;burst=0;
   if(RES3D_ON){await res3dInit.catch(()=>{});RES3D.buildShip(save.parts.equipped,false).catch(()=>{});if(ghostPath)RES3D.buildShip(save.parts.equipped,true).catch(()=>{})}
   let silent=false;
-  try{aud=new Audio3(world,man,man.musicStart);await aud.start();clock=()=>aud.now()}
+  try{aud=new Audio3(world,man,man.musicStart,ctx0);await aud.start();clock=()=>aud.now()}
   catch(e){silent=true;aud=null;$('msg').textContent='Audio unavailable ('+e.message+'): playing silent.';const t0=performance.now()+300;clock=()=>man.musicStart+(performance.now()-t0)/1000}
   lvl=2;hitRun=0;lastHits=0;lastMiss=0;failT=null;lastLvl=-1;graceUntil=clock()+GRACE_S;
   $('menu').classList.add('hide');document.body.classList.add('play');state='play';lastT=clock();$('msg').textContent=silent?$('msg').textContent:'';
