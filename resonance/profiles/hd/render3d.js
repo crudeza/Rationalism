@@ -1,30 +1,45 @@
-/* RESONANCE profiles/hd/render3d.js — real Three.js renderer wired to the W3 ship kit (ships_manifest.json)
-   and the W4 environment kit (env_manifest.json) for the silence set pieces. Additive and optional: index.html
-   tries to init this; if it throws (no WebGL, a GLB 404s, a slow network) the game falls back to the existing
-   core/cine.js 2D gray-box renderer and keeps playing — 3D must never block play, same rule as audio.
+/* RESONANCE render3d.js (rd-v1) — the one 3D renderer, two budgets: profile 'hd' and profile 'lite' (D-22).
+   Same gameplay core, same cue maps, same code path; the profile only changes budgets (GLB variant, pixel ratio,
+   antialias, rows in the road mesh, spike count, environment map). profiles/lite is no longer a 2D canvas: the
+   old 2D gray-box in index.html is test scaffolding only (?2d=1), not a playable fallback.
 
-   Pivot convention: pivot_local in ships_manifest.json is in Blender's Z-up axes (a custom property set before
-   each piece was exported). Every GLB was exported with each piece's own origin at world (0,0,0) first, using
-   Blender's glTF exporter, which converts Blender -> glTF (Y-up) as (x, z, -y). bToThree() below applies the
-   same conversion to pivot_local so a piece's mesh (already in glTF axes) lines up with its pivot position.
-
-   v2 changes (first playtest feedback): the assembled ship faced backwards (engine toward the camera) — fixed
-   with a constant 180° yaw baked into a "rig" group so it doesn't fight the per-frame pitch/roll. The ghost
-   ship was too big/opaque and blocked play — shrunk and faded further. The GLB road tiles made the ship look
-   "eaten" by the road surface — replaced with a translucent hover-road (procedural, no GLB) and the ship/ghost
-   now hover a bit above it. */
+   rd-v1 over glb-v4:
+   - D-21: two prototypes for the cue gate, both angular: 'mercury' (faceted translucent hex frame, mirror
+     material) and 'nova' (diamond frame + core + star spikes + glow). Pick with RES3D.setGateStyle() / ?gate=.
+   - D-23: the road curves and climbs/drops automatically. It is "world bending": the ship stays on the local
+     plane and the road ahead is offset relative to where the ship is now. The player still only steers
+     left/right (D-14 unchanged). Curve is a pure function of SONG TIME, so the road, the beat lines and every
+     cue are anchored to the music clock (z = -(tau - t) * Z_PER_S), never to a cosmetic scroll speed.
+   - Cues keep the exact same lane math as before: world x = road centre + cue.x * LANE. Hit size on screen now
+     follows run.cfg.span, so the Span upgrade is visible.
+   Pivot convention for ships is unchanged (see bToThree). */
 (function (root) {
   const ENV_MANIFEST = 'env_manifest.json', SHIPS_MANIFEST = 'ships_manifest.json';
   const SLOTS = ['HULL', 'WING_L', 'WING_R', 'ENGINE', 'POD_L', 'POD_R', 'TRAIL', 'DECAL'];
-  const ROAD_HALF_W = 7.2;        // playable half-width in world units
-  const ROAD_SEG_LEN = 40;        // tile length; purely visual, independent of the GLB road kit now
-  const ROAD_SEGS = 8;            // pooled segments, recycled -> an endless hover-road
-  const ROAD_SPEED = 26;          // [TUNE] cosmetic scroll speed only, same spirit as the 2D beat-lines
-  const LOOK_Z = 150, DMAX = 1.6, LOOK = 2.0; // DMAX/LOOK must match the values used in index.html's 2D path
-  const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4; // clearance above the translucent road so neither ship sinks into it
-  const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5; // v2: smaller and fainter so it stops competing with real play
-  const SIL_KEYS = ['nebula', 'ringed_planet', 'light_creature']; // cycles by flight index, one per silence/outro
+  const ROAD_HALF_W = 7.2, LANE = ROAD_HALF_W * 0.82;
+  const LOOK_Z = 150, DMAX = 1.6, LOOK = 2.0;           // must match the values used in index.html
+  const Z_PER_S = LOOK_Z / (LOOK * DMAX);               // world units per second of song time (46.875)
+  const T_BACK = 0.5, T_AHEAD = LOOK * DMAX + 0.1;      // road is sampled over [t - T_BACK, t + T_AHEAD]
+  const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4;
+  const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5;
+  const SIL_KEYS = ['nebula', 'ringed_planet', 'light_creature'];
+  const TWO_PI = Math.PI * 2;
+  const FOG_COL = 0x0b0d12;
 
+  /* Budgets per profile ([TUNE]). Post-effects (bloom/aberration) are not implemented yet in either. */
+  const PROFILES = {
+    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 64, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60 },
+    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 32, pylonStep: 1.0, env: false, spikes: 2, innerRing: false }
+  };
+  const GATE_STYLES = ['mercury', 'nova'];
+
+  /* Curve amplitude per difficulty and orientation (readability first: elite is dense, phones are narrow). */
+  const TIER_K = { easy: 1, normal: 0.8, elite: 0.55 };
+  const AX = 28, AY = 6.5;                                // world units, before the factors above
+
+  const ss = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+  function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) || 1; }
+  function rng(seed) { let s = seed % 2147483647 || 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
   function bToThree(v) { return new THREE.Vector3(v[0], v[2], -v[1]); }
 
   function supported() {
@@ -34,30 +49,137 @@
         && typeof THREE !== 'undefined' && typeof THREE.GLTFLoader !== 'undefined';
     } catch (e) { return false; }
   }
-
   async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); }
 
+  /* ---------- procedural textures / env map (no external requests) ---------- */
+  function glowTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  }
+  function makeEnv(renderer) {
+    try {
+      if (!THREE.PMREMGenerator) return null;
+      const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, 128);
+      g.addColorStop(0, '#04060c'); g.addColorStop(0.42, '#18243c'); g.addColorStop(0.5, '#a8e8ff'); g.addColorStop(0.58, '#2a1030'); g.addColorStop(1, '#04060c');
+      x.fillStyle = g; x.fillRect(0, 0, 256, 128);
+      x.fillStyle = '#ff77aa'; x.fillRect(30, 26, 34, 5); x.fillRect(150, 90, 40, 5);
+      x.fillStyle = '#ffffff'; x.fillRect(96, 14, 18, 4); x.fillRect(210, 40, 22, 4);
+      const tex = new THREE.CanvasTexture(c); tex.mapping = THREE.EquirectangularReflectionMapping;
+      const pm = new THREE.PMREMGenerator(renderer); const rt = pm.fromEquirectangular(tex);
+      const env = rt.texture; tex.dispose(); pm.dispose(); return env;
+    } catch (e) { console.warn('env map failed, mercury falls back to Phong', e); return null; }
+  }
+
+  /* ---------- gate factories (D-21). Each returns {group, update(o)} with o = {state, alpha, R, t, k, id} ---------- */
+  const PENDING = { mercury: 0xcfe8ff, nova: 0xff9ad5 };
+  const STATE_COL = { perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+
+  function makeMercury(P, env) {
+    const group = new THREE.Group(); group.rotation.order = 'YXZ';
+    const mat = (env && P.env)
+      ? new THREE.MeshStandardMaterial({ color: PENDING.mercury, metalness: 1, roughness: 0.1, envMap: env, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 })
+      : new THREE.MeshPhongMaterial({ color: PENDING.mercury, specular: 0xffffff, shininess: 90, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 });
+    // radialSegments 4 = diamond-section tube, tubularSegments 6 = hexagonal frame: all facets, no curves
+    const ring = new THREE.Mesh(Gates.mercRing, mat); group.add(ring);
+    let inner = null;
+    if (P.innerRing) { inner = new THREE.Mesh(Gates.mercInner, mat); group.add(inner); }
+    const paneMat = new THREE.MeshBasicMaterial({ color: PENDING.mercury, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const pane = new THREE.Mesh(Gates.mercPane, paneMat); group.add(pane);
+    return {
+      group,
+      update(o) {
+        const col = STATE_COL[o.state] || PENDING.mercury;
+        mat.color.setHex(col); mat.emissive.setHex(col); if (mat.emissiveIntensity !== undefined) mat.emissiveIntensity = 0.28;
+        paneMat.color.setHex(col);
+        mat.opacity = 0.8 * o.alpha; paneMat.opacity = 0.1 * o.alpha;
+        const grow = o.state === 'perfect' || o.state === 'good' ? 1 + o.k * 0.9 : o.state === 'miss' ? 1 - o.k * 0.3 : 1 + 0.03 * Math.sin(o.t * 7 + o.id);
+        group.scale.setScalar(o.R * grow);
+        ring.rotation.z = o.t * 0.5 + o.id; if (inner) inner.rotation.z = -o.t * 0.9;
+      }
+    };
+  }
+
+  function makeNova(P, glow) {
+    const group = new THREE.Group(); group.rotation.order = 'YXZ';
+    const mk = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    const ringMat = mk(0x77ccff), spikeMat = mk(PENDING.nova), coreMat = mk(0xffffff);
+    const ring = new THREE.Mesh(Gates.novaRing, ringMat); ring.rotation.z = Math.PI / 4; group.add(ring); // 4 tubular segments = diamond frame
+    const spikes = new THREE.Group(); group.add(spikes);
+    for (let k = 0; k < P.spikes; k++) {
+      const m = new THREE.Mesh(Gates.novaSpike, spikeMat);
+      const len = k % 2 === 0 ? 1.4 : 0.8;
+      m.scale.set(0.07, len, 0.07); m.rotation.z = k * Math.PI / P.spikes; spikes.add(m);
+    }
+    const core = new THREE.Mesh(Gates.novaCore, coreMat); group.add(core);
+    const sprMat = new THREE.SpriteMaterial({ map: glow, color: PENDING.nova, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const spr = new THREE.Sprite(sprMat); spr.scale.set(3.2, 3.2, 1); group.add(spr);
+    return {
+      group,
+      update(o) {
+        const sc = STATE_COL[o.state];
+        ringMat.color.setHex(sc || 0x77ccff); spikeMat.color.setHex(sc || PENDING.nova); 
+        sprMat.color.setHex(sc || PENDING.nova);
+        ringMat.opacity = o.alpha * 0.9; spikeMat.opacity = o.alpha * 0.85; coreMat.opacity = o.alpha; sprMat.opacity = o.alpha * 0.55;
+        const pulse = 1 + 0.12 * Math.sin(o.t * 9 + o.id * 1.7);
+        const grow = o.state === 'perfect' || o.state === 'good' ? 1 + o.k * 1.2 : o.state === 'miss' ? 1 - o.k * 0.4 : 1;
+        group.scale.setScalar(o.R * grow);
+        spikes.scale.setScalar(pulse); spikes.rotation.z = o.t * 0.4 + o.id;
+        core.scale.setScalar(0.9 + 0.2 * Math.sin(o.t * 11 + o.id));
+        ring.rotation.z = Math.PI / 4 - o.t * 0.3;
+      }
+    };
+  }
+
+  const Gates = {}; // shared geometries, created once in init()
+  function buildGateGeometries(P) {
+    Gates.mercRing = new THREE.TorusGeometry(1, 0.11, 4, 6);
+    Gates.mercInner = new THREE.TorusGeometry(0.7, 0.04, 4, 6);
+    Gates.mercPane = new THREE.CircleGeometry(0.96, 6);
+    Gates.novaRing = new THREE.TorusGeometry(1, 0.045, 4, 4);
+    Gates.novaSpike = new THREE.OctahedronGeometry(1, 0);
+    Gates.novaCore = new THREE.IcosahedronGeometry(0.22, 0);
+  }
+
   const RES3D = {
-    active: false, ready: false, profile: 'hd', portrait: false,
-    scene: null, camera: null, renderer: null, ships: null, env: null,
+    active: false, ready: false, profile: 'hd', portrait: false, gateStyle: 'mercury',
+    scene: null, camera: null, renderer: null, ships: null, env: null, envMap: null, glow: null,
     shipGroup: null, ghostGroup: null, roadGroup: null, cueGroup: null, silenceGroup: null,
-    _cache: {}, _loader: null, _roadTiles: [], _ringPool: [], _gatePool: [], _silencePieces: {}, _silenceActive: null,
-    _shipReady: false,
+    _cache: {}, _loader: null, _silencePieces: {}, _silenceActive: null, _shipReady: false,
+    _gates: [], _pads: [], _pulses: [], _w: 1, _h: 1, _pr: 1,
+    _cm: null, _cv: null, _tmp: { x: 0, y: 0 }, _tmp2: { x: 0, y: 0 }, _base: { x: 0, y: 0 }, _slope: { x: 0, y: 0 },
+    _pa: 0, _pc: 0, _pn: 0, _prDropped: false,
 
     setProfile(p) { this.profile = (p === 'lite') ? 'lite' : 'hd'; },
+    setGateStyle(s) {
+      s = GATE_STYLES.includes(s) ? s : 'mercury';
+      if (s === this.gateStyle && this._gates.length) return;
+      this.gateStyle = s;
+      this._gates.forEach(g => this.cueGroup && this.cueGroup.remove(g.inst.group)); this._gates.length = 0;
+    },
 
     async init(canvas) {
       if (!supported()) throw new Error('WebGL or GLTFLoader not available');
+      const P = PROFILES[this.profile];
       const draco = new THREE.DRACOLoader();
       draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
       this._loader = new THREE.GLTFLoader(); this._loader.setDRACOLoader(draco);
 
-      this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-      this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      this.renderer = new THREE.WebGLRenderer({ canvas, antialias: P.aa, alpha: true });
+      this._pr = Math.min(P.pr, window.devicePixelRatio || 1);
+      this.renderer.setPixelRatio(this._pr);
       this.scene = new THREE.Scene();
+      this.scene.fog = new THREE.Fog(FOG_COL, 70, 190);
       this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 400);
       this.scene.add(new THREE.HemisphereLight(0x8fb8ff, 0x100818, 0.9));
       const sun = new THREE.DirectionalLight(0xbfe0ff, 1.1); sun.position.set(-8, 14, 6); this.scene.add(sun);
+
+      buildGateGeometries(P);
+      this.glow = glowTexture();
+      this.envMap = P.env ? makeEnv(this.renderer) : null;
 
       this.roadGroup = new THREE.Group(); this.shipGroup = new THREE.Group(); this.ghostGroup = new THREE.Group();
       this.cueGroup = new THREE.Group(); this.silenceGroup = new THREE.Group();
@@ -65,20 +187,63 @@
 
       this.env = await getJSON(ENV_MANIFEST).catch(e => { console.warn('env manifest failed (silence pieces will be skipped)', e); return { pieces: {} }; });
       this.ships = await getJSON(SHIPS_MANIFEST);
-      this._buildRoad();
+      this._buildRoad(P);
+      this._setCurve(null, 'normal');
       this.resize(innerWidth, innerHeight);
       this.ready = true; this.active = true;
     },
 
     resize(w, h) {
       if (!this.renderer) return;
+      this._w = w; this._h = h;
+      this.renderer.setPixelRatio(this._pr);
       this.renderer.setSize(w, h, false);
-      // portrait phones are narrow: a fixed FOV reads as "zoomed in" because the *horizontal* FOV shrinks with
-      // the aspect ratio even though the vertical one doesn't — widen the FOV and back off a bit to compensate,
-      // same idea as 05_BLENDER_KIT's "portrait gets its own camera" note for the 2D path.
+      // portrait phones: widen the vertical FOV so the horizontal one doesn't shrink (v3 fix), back off the camera in render()
       this.portrait = h > w;
       this.camera.fov = this.portrait ? 76 : 58;
       this.camera.aspect = w / Math.max(1, h); this.camera.updateProjectionMatrix();
+      if (this._cm) this._setCurve(this._cm, this._tier);   // curve amplitude depends on orientation
+    },
+
+    /* ---------- D-23: road curve = pure function of song time ---------- */
+    setWorld(cm, tier) { this._cm = cm; this._tier = tier || 'normal'; this._setCurve(cm, this._tier); },
+    _setCurve(cm, tier) {
+      const r = rng(hash((cm && cm.world) || 'rd')), pick = (a, b) => a + (b - a) * r();
+      const k = (TIER_K[tier] || 1) * (this.portrait ? 0.6 : 1);
+      const cv = {
+        x: [[1, TWO_PI / pick(22, 34), r() * TWO_PI], [0.45, TWO_PI / pick(11, 17), r() * TWO_PI], [0.2, TWO_PI / pick(6, 9), r() * TWO_PI]],
+        y: [[1, TWO_PI / pick(16, 26), r() * TWO_PI], [0.4, TWO_PI / pick(8, 12), r() * TWO_PI]],
+        ax: AX * k, ay: AY * k, start: cm ? cm.startMark : 0, end: cm ? cm.duration : 1e9, dens: null, res: 0.5
+      };
+      if (cm) { // song density (cues per second per phrase), smoothed on a 0.5 s grid: busier phrases bend a little more
+        const per = cm.phrases.map(p => 0), len = cm.phrases.map(p => Math.max(0.5, p.t1 - p.t0));
+        cm.cues.forEach(c => { if (per[c.phrase] !== undefined) per[c.phrase]++; });
+        const dd = per.map((n, i) => n / len[i]), mx = Math.max(1e-6, ...dd), n = Math.ceil(cm.duration / cv.res) + 3, D = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const tt = i * cv.res; let j = cm.phrases.findIndex(p => tt >= p.t0 && tt < p.t1); if (j < 0) j = tt < cm.phrases[0].t0 ? 0 : cm.phrases.length - 1;
+          D[i] = dd[j] / mx;
+        }
+        // light box blur so phrase borders do not make the amplitude jump
+        const B = new Float32Array(n); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let d = -4; d <= 4; d++) { const q = i + d; if (q >= 0 && q < n) { s += D[q]; c++; } } B[i] = s / c; }
+        cv.dens = B;
+      }
+      this._cv = cv;
+    },
+    _amp(tau) {
+      const c = this._cv; let e = ss((tau - c.start) / 8) * (1 - ss((tau - (c.end - 6)) / 4));
+      let d = 0.5;
+      if (c.dens) { const f = Math.max(0, tau) / c.res, i = Math.min(c.dens.length - 2, Math.floor(f)), u = Math.min(1, f - i); d = c.dens[i] * (1 - u) + c.dens[i + 1] * u; }
+      return e * (0.55 + 0.45 * d);
+    },
+    _c(tau, out) { // road centre offset (world units) at song time tau
+      const c = this._cv, a = this._amp(tau); let x = 0, y = 0;
+      for (const w of c.x) x += w[0] * Math.sin(tau * w[1] + w[2]);
+      for (const w of c.y) y += w[0] * Math.sin(tau * w[1] + w[2]);
+      out.x = x * c.ax * a; out.y = y * c.ay * a; return out;
+    },
+    _dc(tau, out) { // d(centre)/d(tau), world units per second
+      const h = 0.04, a = this._c(tau + h, this._tmp2), bx = a.x, by = a.y, b = this._c(tau - h, this._tmp2);
+      out.x = (bx - b.x) / (2 * h); out.y = (by - b.y) / (2 * h); return out;
     },
 
     async _load(path) {
@@ -88,29 +253,26 @@
         .catch(e => { console.warn('GLB failed', path, e); return null; });
       this._cache[path] = p; return p;
     },
-
     _clone(obj, ghost) {
       const o = obj.clone(true);
       if (ghost) o.traverse(n => { if (n.isMesh) { n.material = n.material.clone(); n.material.transparent = true; n.material.opacity = GHOST_ALPHA; n.material.depthWrite = false; } });
       return o;
     },
 
-    /* equipped: save.parts.equipped, e.g. {HULL:'gemini:HULL', WING_L:'halo:WING_L', ...} (ship builder, W5).
-       Parts load into an inner "rig" group so a one-time facing fix (rotation.y) never fights the per-frame
-       pitch/roll/position the main render loop sets directly on shipGroup/ghostGroup. */
     async buildShip(equipped, ghost) {
       const container = ghost ? this.ghostGroup : this.shipGroup;
       while (container.children.length) container.remove(container.children[0]);
       const rig = new THREE.Group();
-      rig.rotation.y = Math.PI; // v2 fix: the assembled ship faced backwards (engine forward) — flip once, here
+      rig.rotation.y = Math.PI; // the assembled ship faces backwards in glTF axes: flip once here (v2 fix)
       if (ghost) rig.scale.setScalar(GHOST_SCALE);
       container.add(rig);
+      const P = PROFILES[this.profile];
       const tasks = SLOTS.map(async slot => {
         const id = (equipped && equipped[slot]) || 'gemini:' + slot;
         const ship = id.split(':')[0];
         const def = this.ships.ships[ship] && this.ships.ships[ship].slots[slot];
         if (!def) return;
-        const prof = def[this.profile] || def.hd;
+        const prof = def[P.glb] || def.hd;
         const scene = await this._load(prof.glb);
         if (!scene) return;
         const piece = this._clone(scene, ghost);
@@ -121,66 +283,131 @@
       if (!ghost) this._shipReady = true;
     },
 
-    /* v2: the GLB road_straight/road_widen tiles visually "ate" the ship (opaque, same height). Replaced with a
-       translucent hover-road: a faint plane plus neon edge lines and a dashed centre line, no GLB involved —
-       easy to swap back to (or mix with) the real W4 road kit later once there's a look everyone likes. */
-    _buildRoad() {
-      const w = ROAD_HALF_W * 2;
-      const mkTile = () => {
-        const g = new THREE.Group();
-        const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, ROAD_SEG_LEN),
-          new THREE.MeshBasicMaterial({ color: 0x1b2030, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
-        plane.rotation.x = -Math.PI / 2; g.add(plane);
-        const edgeMat = new THREE.LineBasicMaterial({ color: 0x7cf, transparent: true, opacity: 0.55 });
-        [-1, 1].forEach(side => {
-          const pts = [new THREE.Vector3(side * w / 2, 0.02, -ROAD_SEG_LEN / 2), new THREE.Vector3(side * w / 2, 0.02, ROAD_SEG_LEN / 2)];
-          g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), edgeMat));
-        });
-        const dash = new THREE.Line(new THREE.BufferGeometry().setFromPoints(
-          [new THREE.Vector3(0, 0.02, -ROAD_SEG_LEN / 2), new THREE.Vector3(0, 0.02, ROAD_SEG_LEN / 2)]),
-          new THREE.LineDashedMaterial({ color: 0x5a6688, dashSize: 1.4, gapSize: 1.2, transparent: true, opacity: 0.5 }));
-        dash.computeLineDistances(); g.add(dash);
-        return g;
+    /* ---------- road: one dynamic ribbon + edge lines + dashes + beat lines + pylons, all rebuilt per frame from tau ---------- */
+    _buildRoad(P) {
+      const N = this._rows = P.rows, W = ROAD_HALF_W;
+      const mkLine = (n, mat, seg) => {
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+        const o = seg ? new THREE.LineSegments(geo, mat) : new THREE.Line(geo, mat); o.frustumCulled = false; this.roadGroup.add(o); return o;
       };
-      for (let i = 0; i < ROAD_SEGS; i++) {
-        const tile = mkTile(); tile.position.set(0, 0, -i * ROAD_SEG_LEN);
-        this.roadGroup.add(tile); this._roadTiles.push(tile);
-      }
+      // translucent ribbon
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 2 * 3), 3));
+      const idx = []; for (let i = 0; i < N - 1; i++) { const a = 2 * i, b = a + 1, c = a + 2, d = a + 3; idx.push(a, c, b, b, c, d); }
+      geo.setIndex(idx);
+      this._ribbon = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x1b2030, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }));
+      this._ribbon.frustumCulled = false; this.roadGroup.add(this._ribbon);
+      const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.6 });
+      this._edgeL = mkLine(N, edge(0x77ccff), false); this._edgeR = mkLine(N, edge(0xff77aa), false);
+      this._dashPeriod = 0.3; this._dashMax = 24;
+      this._dash = mkLine(this._dashMax * 2, new THREE.LineBasicMaterial({ color: 0x5a6688, transparent: true, opacity: 0.55 }), true);
+      this._beatMax = 20;
+      this._beat = mkLine(this._beatMax * 2, new THREE.LineBasicMaterial({ color: 0x2e3a5a, transparent: true, opacity: 0.8 }), true);
+      this._bar = mkLine(this._beatMax * 2, new THREE.LineBasicMaterial({ color: 0x9fb4e8, transparent: true, opacity: 0.9 }), true);
+      // pylons on both shoulders, anchored to song time so they stream past in sync with the music
+      this._pylons = [];
+      const pg = new THREE.BoxGeometry(0.28, 1.9, 0.28);
+      const pm = [new THREE.MeshBasicMaterial({ color: 0x77ccff, transparent: true, opacity: 0.7 }), new THREE.MeshBasicMaterial({ color: 0xff77aa, transparent: true, opacity: 0.7 })];
+      const per = Math.ceil((T_AHEAD + T_BACK) / P.pylonStep) + 2;
+      for (let i = 0; i < per; i++) for (let s = 0; s < 2; s++) { const m = new THREE.Mesh(pg, pm[s]); m.visible = false; this.roadGroup.add(m); this._pylons.push({ m, side: s ? 1 : -1 }); }
+      this._pylonStep = P.pylonStep;
     },
 
-    _scrollRoad(dt) {
-      const total = ROAD_SEGS * ROAD_SEG_LEN;
-      this._roadTiles.forEach(t => { t.position.z += ROAD_SPEED * dt; if (t.position.z > ROAD_SEG_LEN * 1.2) t.position.z -= total; });
+    _updateRoad(t) {
+      const N = this._rows, span = T_BACK + T_AHEAD, W = ROAD_HALF_W, b = this._base, c = this._tmp;
+      const rp = this._ribbon.geometry.attributes.position.array, el = this._edgeL.geometry.attributes.position.array, er = this._edgeR.geometry.attributes.position.array;
+      for (let i = 0; i < N; i++) {
+        const tau = t - T_BACK + i * span / (N - 1); this._c(tau, c);
+        const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
+        rp[6 * i] = rx - W; rp[6 * i + 1] = ry; rp[6 * i + 2] = z; rp[6 * i + 3] = rx + W; rp[6 * i + 4] = ry; rp[6 * i + 5] = z;
+        el[3 * i] = rx - W; el[3 * i + 1] = ry + 0.02; el[3 * i + 2] = z; er[3 * i] = rx + W; er[3 * i + 1] = ry + 0.02; er[3 * i + 2] = z;
+      }
+      this._ribbon.geometry.attributes.position.needsUpdate = true; this._edgeL.geometry.attributes.position.needsUpdate = true; this._edgeR.geometry.attributes.position.needsUpdate = true;
+
+      // centre dashes, anchored to absolute time
+      const P = this._dashPeriod, dp = this._dash.geometry.attributes.position.array; let n = 0;
+      for (let k = Math.ceil((t - T_BACK) / P); k * P < t + T_AHEAD && n < this._dashMax; k++, n++) {
+        const t0 = k * P, t1 = t0 + P * 0.45;
+        this._c(t0, c); dp[6 * n] = c.x - b.x; dp[6 * n + 1] = c.y - b.y + 0.02; dp[6 * n + 2] = -(t0 - t) * Z_PER_S;
+        this._c(t1, c); dp[6 * n + 3] = c.x - b.x; dp[6 * n + 4] = c.y - b.y + 0.02; dp[6 * n + 5] = -(t1 - t) * Z_PER_S;
+      }
+      this._dash.geometry.setDrawRange(0, n * 2); this._dash.geometry.attributes.position.needsUpdate = true;
+
+      // beat lines across the road (bar lines brighter), anchored to the beat grid
+      const cm = this._cm;
+      let nb = 0, nr = 0; const bp = this._beat.geometry.attributes.position.array, rpb = this._bar.geometry.attributes.position.array;
+      if (cm) {
+        const per = 60 / cm.bpm;
+        for (let k = Math.ceil((t - T_BACK - cm.beatOffset) / per); ; k++) {
+          const tb = cm.beatOffset + k * per; if (tb > t + T_AHEAD || nb >= this._beatMax || nr >= this._beatMax) break;
+          const mb = ((((tb - cm.startMark) / per) % cm.beatsPerBar) + cm.beatsPerBar) % cm.beatsPerBar, isBar = mb < 0.02 || mb > cm.beatsPerBar - 0.02;
+          this._c(tb, c); const rx = c.x - b.x, ry = c.y - b.y + 0.03, z = -(tb - t) * Z_PER_S, arr = isBar ? rpb : bp, j = isBar ? nr++ : nb++;
+          arr[6 * j] = rx - W; arr[6 * j + 1] = ry; arr[6 * j + 2] = z; arr[6 * j + 3] = rx + W; arr[6 * j + 4] = ry; arr[6 * j + 5] = z;
+        }
+      }
+      this._beat.geometry.setDrawRange(0, nb * 2); this._beat.geometry.attributes.position.needsUpdate = true;
+      this._bar.geometry.setDrawRange(0, nr * 2); this._bar.geometry.attributes.position.needsUpdate = true;
+
+      // pylons
+      const st = this._pylonStep; let pi = 0;
+      for (let k = Math.ceil((t - T_BACK) / st); k * st < t + T_AHEAD; k++) {
+        const tau = k * st; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
+        for (let s = 0; s < 2 && pi < this._pylons.length; s++, pi++) { const p = this._pylons[pi]; p.m.visible = true; p.m.position.set(rx + p.side * (W + 0.9), ry + 0.95, z); }
+      }
+      for (; pi < this._pylons.length; pi++) this._pylons[pi].m.visible = false;
     },
 
     async _silencePiece(key) {
       if (this._silencePieces[key]) return this._silencePieces[key];
       const def = this.env.pieces[key]; if (!def) return null;
-      const scene = await this._load((def[this.profile] || def.hd).glb);
+      const scene = await this._load((def[PROFILES[this.profile].glb] || def.hd).glb);
       const obj = scene ? this._clone(scene, false) : null;
       if (obj) { obj.visible = false; this.silenceGroup.add(obj); this._silencePieces[key] = obj; }
       return obj;
     },
 
-    _poolMesh(pool, geo, mat, state) {
-      const COL = { pending: 0xe6e9f2, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
-      let m = pool.find(r => !r.inUse);
-      if (!m) { const mesh = new THREE.Mesh(geo(), mat()); this.cueGroup.add(mesh); m = { mesh, inUse: false }; pool.push(m); }
-      m.inUse = true; m.mesh.visible = true; m.mesh.material.color.setHex(COL[state] || COL.pending);
-      return m.mesh;
+    /* ---------- pools ---------- */
+    _gate() {
+      let g = this._gates.find(x => !x.inUse);
+      if (!g) {
+        const inst = this.gateStyle === 'nova' ? makeNova(PROFILES[this.profile], this.glow) : makeMercury(PROFILES[this.profile], this.envMap);
+        this.cueGroup.add(inst.group); g = { inst, inUse: false, id: this._gates.length }; this._gates.push(g);
+      }
+      g.inUse = true; g.inst.group.visible = true; return g;
     },
-    _ring(state) { return this._poolMesh(this._ringPool, () => new THREE.TorusGeometry(1, 0.1, 8, 20), () => new THREE.MeshBasicMaterial({ transparent: true }), state); },
-    _gate(state) { return this._poolMesh(this._gatePool, () => new THREE.BoxGeometry(ROAD_HALF_W * 1.7, 0.12, 0.12), () => new THREE.MeshBasicMaterial({ transparent: true }), state); },
+    _pad(state) {
+      const COL = { pending: 0x9fb4e8, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+      let p = this._pads.find(x => !x.inUse);
+      if (!p) { const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); this.cueGroup.add(mesh); p = { mesh, inUse: false }; this._pads.push(p); }
+      p.inUse = true; p.mesh.visible = true; p.mesh.material.color.setHex(COL[state] || COL.pending); return p.mesh;
+    },
+    _pulse(state) {
+      const COL = { pending: 0xe6e9f2, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+      let m = this._pulses.find(x => !x.inUse);
+      if (!m) { const mesh = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_W * 1.7, 0.12, 0.12), new THREE.MeshBasicMaterial({ transparent: true })); mesh.rotation.order = 'YXZ'; this.cueGroup.add(mesh); m = { mesh, inUse: false }; this._pulses.push(m); }
+      m.inUse = true; m.mesh.visible = true; m.mesh.material.color.setHex(COL[state] || COL.pending); return m.mesh;
+    },
 
-    /* ctx: {run, cm, t, cp (CINE.pose result), cam (run.cam, 0..1), op (outro progress 0..1), dt, ghostPath} */
+    _perf() { // frame-rate guard: if the average frame is slower than ~28 fps for 3 s, drop the pixel ratio once
+      const n = performance.now();
+      if (this._pn) { const d = n - this._pn; if (d < 250) { this._pa += d; this._pc++; if (this._pa > 3000) {
+        if (this._pa / this._pc > 36 && this._pr > 1 && !this._prDropped) { this._pr = 1; this._prDropped = true; this.resize(this._w, this._h); }
+        this._pa = 0; this._pc = 0; } } }
+      this._pn = n;
+    },
+
+    /* ctx: {run, cm, t, cp (CINE.pose), cam (0..1), op (outro 0..1), dt, ghostPath} */
     render(ctx) {
       if (!this.ready) return;
       const { run, t, cp, cam, op, dt, ghostPath } = ctx;
-      this._scrollRoad(dt || 0);
+      this._perf();
+      if (ctx.cm && ctx.cm !== this._cm) this.setWorld(ctx.cm, run.tier);
+      this._c(t, this._base);
+      this._updateRoad(t);
 
       if (this._shipReady) {
         this.shipGroup.visible = true;
-        this.shipGroup.position.x = run.ship.x * ROAD_HALF_W * 0.82;
+        this.shipGroup.position.x = run.ship.x * LANE;
         this.shipGroup.position.y = HOVER_SHIP + run.lift * 2.4;
         this.shipGroup.rotation.set(run.pitch, 0, run.roll);
       } else this.shipGroup.visible = false;
@@ -188,17 +415,18 @@
       let gx = null;
       if (ghostPath) gx = RESPROG.ghostX(ghostPath, t);
       if (gx != null && this.ghostGroup.children.length) {
-        this.ghostGroup.visible = true; this.ghostGroup.position.set(gx * ROAD_HALF_W * 0.82, HOVER_GHOST, 0);
+        this.ghostGroup.visible = true; this.ghostGroup.position.set(gx * LANE, HOVER_GHOST, 0);
       } else this.ghostGroup.visible = false;
 
-      // chase camera: pulls in close during flights/flips (cam 0..1); D-20 cinematics add a small yaw/roll on top
-      const base = this.portrait ? { dist: 21, height: 6.6 } : { dist: 14, height: 4.6 }; // zoom out further on phones
+      // chase camera. It also leans a little into the road ahead (D-23), capped so cues never leave the frame.
+      const base = this.portrait ? { dist: 21, height: 6.6 } : { dist: 14, height: 4.6 };
       const dist = base.dist - 6 * cam, height = base.height - 1.2 * cam;
+      const la = this._c(t + 0.9, this._tmp), lx = Math.max(-5, Math.min(5, (la.x - this._base.x) * 0.22)), ly = Math.max(-2, Math.min(2, (la.y - this._base.y) * 0.3));
       this.camera.position.set(this.shipGroup.position.x * 0.35 + (cp ? cp.yaw * 10 : 0), height, dist * (1 - 0.3 * (op || 0)));
       this.camera.rotation.z = -run.roll * 0.2 * cam + (cp ? cp.roll : 0);
-      this.camera.lookAt(this.shipGroup.position.x * 0.2, 1.2, -18 * (1 - 0.4 * cam));
+      this.camera.lookAt(this.shipGroup.position.x * 0.2 + lx, 1.2 + ly, -18 * (1 - 0.4 * cam));
 
-      // silence set piece (W4 kit): one per flight, cycling nebula -> ringed planet -> light creature
+      // silence set piece (W4 kit)
       if (run.flying) {
         const key = SIL_KEYS[run.fi % SIL_KEYS.length];
         if (this._silenceActive !== key) {
@@ -212,18 +440,33 @@
         const o = this._silencePieces[this._silenceActive]; if (o) o.visible = false; this._silenceActive = null;
       }
 
-      // cues: time-to-arrival maps linearly to world Z (D-17); real perspective gives the foreshortening for free
-      this._ringPool.concat(this._gatePool).forEach(r => { r.inUse = false; r.mesh.visible = false; });
-      const cues = run.cues;
+      // cues: z from song time (D-17: linear in time-to-arrival), x/y from the road curve at that time
+      this._gates.forEach(g => { g.inUse = false; g.inst.group.visible = false; });
+      this._pads.forEach(p => { p.inUse = false; p.mesh.visible = false; });
+      this._pulses.forEach(p => { p.inUse = false; p.mesh.visible = false; });
+      const R = Math.max(0.55, (run.cfg ? run.cfg.span : 0.2) * LANE), cues = run.cues, sl = this._slope, c = this._tmp;
       for (let i = Math.max(0, run.next - 8); i < cues.length; i++) {
-        const q = cues[i], d = (q.t - t) / LOOK; if (d > DMAX) break; if (d < -0.2) continue;
-        const z = -Math.max(d, 0) / DMAX * LOOK_Z, alpha = d < 0 ? Math.max(0, 1 + d * 5) : 1;
-        if (q.type === 'ring') { const mesh = this._ring(q.state); mesh.position.set(q.x * ROAD_HALF_W * 0.82, HOVER_SHIP, z); mesh.material.opacity = alpha; }
-        else { const mesh = this._gate(q.state); mesh.position.set(0, HOVER_SHIP, z); mesh.material.opacity = alpha; }
+        const q = cues[i], u = q.t - t; if (u > T_AHEAD - 0.1) break; if (u < -0.4) continue;
+        const k = u < 0 ? Math.min(1, -u / 0.4) : 0, fade = Math.min(1, (T_AHEAD - 0.1 - u) / 0.5), alpha = Math.max(0, (1 - k) * Math.max(0, fade));
+        const tau = Math.max(q.t, t); this._c(tau, c); this._dc(tau, sl);
+        const rx = c.x - this._base.x, ry = c.y - this._base.y, z = -(tau - t) * Z_PER_S;
+        const yaw = Math.atan2(-sl.x, Z_PER_S), pit = Math.atan2(sl.y, Z_PER_S);
+        if (q.type === 'ring') {
+          const px = rx + q.x * LANE, g = this._gate();
+          g.inst.group.position.set(px, ry + HOVER_SHIP + 0.2, z); g.inst.group.rotation.set(pit, yaw, 0);
+          g.inst.update({ state: q.state, alpha, R, t, k, id: g.id });
+          const pad = this._pad(q.state); pad.position.set(px, ry + 0.04, z); pad.rotation.set(-Math.PI / 2 + pit, 0, 0); pad.scale.set(2 * R, 2.2, 1); pad.material.opacity = 0.22 * alpha;
+        } else {
+          const mesh = this._pulse(q.state); mesh.position.set(rx, ry + HOVER_SHIP, z); mesh.rotation.set(pit, yaw, 0); mesh.material.opacity = alpha;
+        }
       }
       this.renderer.render(this.scene, this.camera);
-    }
+    },
+
+    debug() { return { profile: this.profile, gate: this.gateStyle, gates: this._gates.length, pads: this._pads.length, pr: this._pr, rows: this._rows }; }
   };
   root.RES3D = RES3D;
   RES3D.supported = supported;
+  RES3D.PROFILES = PROFILES; RES3D.GATE_STYLES = GATE_STYLES;
+  RES3D._internals = { hash, rng, Z_PER_S, T_BACK, T_AHEAD, LANE };
 })(typeof window !== 'undefined' ? window : globalThis);
