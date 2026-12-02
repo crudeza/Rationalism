@@ -24,7 +24,7 @@ body.play #pulse{display:block}
 small{opacity:.7}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 </style></head><body>
-<div id="ver">RESONANCE glb-v1</div><div id="err"></div>
+<div id="ver">RESONANCE rd-v1</div><div id="err"></div>
 <canvas id="c3d"></canvas>
 <canvas id="c"></canvas>
 <button id="pulse">PULSE</button>
@@ -35,9 +35,10 @@ small{opacity:.7}
   <div id="songs"></div>
   <div>Difficulty <select id="tier"><option>easy</option><option selected>normal</option><option>elite</option></select>
    &nbsp;Latency <input id="cal" type="number" value="0" step="10" style="width:80px"> ms
-   &nbsp;<label><input type="checkbox" id="ghostToggle" checked> Show ghost</label></div>
+   &nbsp;<label><input type="checkbox" id="ghostToggle" checked> Show ghost</label>
+   &nbsp;Gate <select id="gateSel"><option value="mercury">mercury</option><option value="nova">mini-nova</option></select></div>
   <button id="go">Start</button>
-  <small>Move mouse / drag finger / A-D or arrows to steer left-right (instant) · Space / click / PULSE button for pulses · silences = flip special · add ?bot=1 for autoplay, ?2d=1 to force the flat gray-box</small>
+  <small>Move mouse / drag finger / A-D or arrows to steer left-right (instant) · Space / click / PULSE button for pulses · silences = flip special · ?full / ?lite force the graphics profile, ?gate=mercury|nova picks the cue gate, ?bot=1 autoplay, ?2d=1 flat test view (test only, not a playable fallback)</small>
   <div id="msg"></div><div id="log"></div>
 </div>
 <div class="ov hide" id="res"><h2 id="rt"></h2><div id="rs"></div><button id="again">Menu</button></div>
@@ -49,9 +50,7 @@ small{opacity:.7}
 </div>
 <div class="ov hide" id="bld">
   <h2 style="margin:0">Ship builder</h2>
-  <small>Cosmetic only, no stat differences between ships. On a device that can run the 3D renderer this is the
-    real GLB kit from Blender (W3); add ?2d=1 to the URL to force the flat 2D gray-box, where this screen still
-    tracks what you own/equip but doesn't draw it.</small>
+  <small>Cosmetic only, no stat differences between ships. These are the real GLB parts from Blender (W3).</small>
   <div id="bldList"></div>
   <button id="bldBack">Back</button>
 </div>
@@ -63,9 +62,8 @@ small{opacity:.7}
   <button id="svBack">Back</button>
 </div>
 <script>if(!/\/[^\/]*\.[a-z]+$/i.test(location.pathname)&&!location.pathname.endsWith('/'))location.replace(location.pathname+'/'+location.search+location.hash)</script>
-<!-- profiles/hd only: three.js r128 (classic, non-module) + GLTFLoader/DRACOLoader, matching 04_TECH_SPEC's
-     blueprint. Loaded before render3d.js; if any of these fail (blocked CDN, no WebGL) RES3D.supported() is
-     false and index.html falls back to the pure-canvas gray-box below — no external script is required there. -->
+<!-- three.js r128 (classic, non-module) + GLTFLoader/DRACOLoader. The game is 3D in both profiles (D-22); if these fail
+     to load (blocked CDN, no WebGL) the menu says so and Start stays disabled. -->
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
@@ -74,7 +72,7 @@ small{opacity:.7}
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='glb-v1', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v1', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
@@ -92,16 +90,39 @@ let showGhost=localStorage.getItem('res_showGhost')!=='0';
 $('ghostToggle').checked=showGhost;
 $('ghostToggle').onchange=()=>{showGhost=$('ghostToggle').checked;localStorage.setItem('res_showGhost',showGhost?'1':'0')};
 
-/* ---------- 3D (profiles/hd): try to init once, up front; never blocks the menu or play ---------- */
+/* ---------- 3D (D-22): the whole game is 3D. One renderer, two budgets (hd / lite), chosen at load.
+   ?full / ?lite force a profile (?gfx=lite kept as an alias). If WebGL genuinely fails there is no alternate
+   game: the menu says why and Start stays disabled. ?2d=1 keeps the old flat view for tests only. ---------- */
 const FORCE2D=/[?&]2d=1/.test(location.search);
-let RES3D_ON=false, res3dInit=Promise.resolve();
-if(!FORCE2D && window.RES3D){
-  if(/[?&]gfx=lite/.test(location.search))RES3D.setProfile('lite');
-  if(RES3D.supported()){
-    res3dInit=RES3D.init($('c3d')).then(()=>RES3D.buildShip(save.parts.equipped,false)).then(()=>{RES3D_ON=true;log('3d ok ('+RES3D.profile+')')})
-      .catch(e=>{console.warn('3D init failed, using 2D gray-box',e);RES3D_ON=false;$('c3d').style.display='none'});
-  } else {$('c3d').style.display='none';log('3d n/a (canvas2d gray-box)')}
-} else {$('c3d').style.display='none';log('3d off (?2d=1)')}
+function pickProfile(){
+  const q=location.search;
+  if(/[?&]full\b/.test(q))return 'hd';
+  if(/[?&]lite\b/.test(q)||/[?&]gfx=lite/.test(q))return 'lite';
+  let coarse=false;try{coarse=matchMedia('(pointer:coarse)').matches}catch(e){}
+  const mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const mem=navigator.deviceMemory||8, cores=navigator.hardwareConcurrency||8;
+  return (coarse||mob||mem<=4||cores<=4)?'lite':'hd';
+}
+function pickGate(){
+  const m=location.search.match(/[?&]gate=(mercury|nova)/);if(m)return m[1];
+  try{const v=localStorage.getItem('res_gate');if(v==='mercury'||v==='nova')return v}catch(e){}
+  return 'mercury';
+}
+let gateStyle=pickGate(), RES3D_ON=false, res3dInit=Promise.resolve();
+$('gateSel').value=gateStyle;
+function tagVer(){$('ver').textContent='RESONANCE '+VER+(RES3D_ON?' · '+RES3D.profile+' · '+RES3D.gateStyle:FORCE2D?' · 2d test':'')}
+$('gateSel').onchange=()=>{gateStyle=$('gateSel').value;try{localStorage.setItem('res_gate',gateStyle)}catch(e){}
+  if(window.RES3D&&RES3D_ON){RES3D.setGateStyle(gateStyle);tagVer()}};
+function no3d(why){RES3D_ON=false;$('c3d').style.display='none';$('go').disabled=true;
+  $('msg').textContent='3D could not start ('+why+'). Try another browser or add ?lite to the address.';showErr('3D unavailable: '+why);log('3d FAILED')}
+if(FORCE2D){$('c3d').style.display='none';log('2d test view (?2d=1)');tagVer()}
+else if(!window.RES3D||!RES3D.supported()){no3d(!window.RES3D?'renderer script did not load (blocked network?)':'no WebGL')}
+else{
+  RES3D.setProfile(pickProfile());RES3D.setGateStyle(gateStyle);
+  res3dInit=RES3D.init($('c3d')).then(()=>RES3D.buildShip(save.parts.equipped,false))
+    .then(()=>{RES3D_ON=true;log('3d ok ('+RES3D.profile+', gate '+RES3D.gateStyle+')');tagVer()})
+    .catch(e=>{console.warn('3D init failed',e);no3d(e&&e.message||e)});
+}
 
 /* ---------- audio director: chunk streaming on AudioContext clock, 3-band hollow mix ---------- */
 /* Mobile audio unlock: iOS/Android only allow creating+resuming an AudioContext while still inside the call
@@ -236,7 +257,13 @@ async function begin(){
   ghostPath=save.songs[world].ghost;ghostSamples=[];
   mom=CINE.plan(cm,$('tier').value).moments;const ce=CINE.check(cm,$('tier').value,mom);if(ce.length)console.warn('cinematics rule violations',ce);
   bot=BOT?RES.makeBot(run,0.9,3):null;hollowUntil=0;burst=0;
-  if(RES3D_ON){await res3dInit.catch(()=>{});RES3D.buildShip(save.parts.equipped,false).catch(()=>{});if(ghostPath)RES3D.buildShip(save.parts.equipped,true).catch(()=>{})}
+  if(!FORCE2D){
+    await res3dInit.catch(()=>{});
+    if(!RES3D_ON){$('msg').textContent='3D is not available on this device/browser, so the game cannot start.';return}
+    RES3D.setWorld(cm,$('tier').value);   // curve + beat grid for this song (D-23)
+    RES3D.buildShip(save.parts.equipped,false).catch(()=>{});
+    if(ghostPath)RES3D.buildShip(save.parts.equipped,true).catch(()=>{});
+  }
   let silent=false;
   try{aud=new Audio3(world,man,man.musicStart,ctx0);await aud.start();clock=()=>aud.now()}
   catch(e){silent=true;aud=null;$('msg').textContent='Audio unavailable ('+e.message+'): playing silent.';const t0=performance.now()+300;clock=()=>man.musicStart+(performance.now()-t0)/1000}
@@ -257,7 +284,7 @@ function updateLadder(t){
   if(hitRun>=HITS_UP){hitRun=0;lvl=Math.min(4,lvl+1)}
   if(aud&&aud.ok&&lvl!==lastLvl){aud.setLevel(lvl);lastLvl=lvl}
 }
-/* side parallax: columns outside the lane, more with a higher level (2D gray-box only) */
+/* side parallax: columns outside the lane, more with a higher level (2D test view only) */
 function drawSides(t,c){const a=lvl/4;if(a<=0)return;
   g.save();g.strokeStyle='#7cf';g.lineWidth=2;
   for(const s of[-1,1])for(let i=0;i<8;i++){const f=((i/8)+t*(.04+.01*i))%1,
@@ -265,7 +292,7 @@ function drawSides(t,c){const a=lvl/4;if(a<=0)return;
     g.globalAlpha=a*(0.2+0.6*f);g.beginPath();g.moveTo(x,y);g.lineTo(x,y+hh);g.stroke()}
   g.restore()}
 
-/* ring wave (D-20 atmosphere): runs in parallel on the drop; never moves the camera (2D gray-box only) */
+/* ring wave (D-20 atmosphere): runs in parallel on the drop; never moves the camera (2D test view only) */
 function drawWave(u,c){g.save();g.strokeStyle='#f7a';g.lineWidth=2;
   for(let k=0;k<3;k++){const v=Math.min(1,Math.max(0,u*1.4-k*.18));if(v<=0)continue;
     const rx=W*(.15+.55*v),ry=rx*.22;g.globalAlpha=(1-v)*.8;g.beginPath();g.ellipse(c.cx,c.sy,rx,ry,0,0,7);g.stroke()}
@@ -309,7 +336,7 @@ function finish(){
   $('res').classList.remove('hide');
 }
 
-/* ---------- tiny 3D ship: pitch loop / barrel roll, seen from behind and above (2D gray-box only) ---------- */
+/* ---------- tiny 3D ship: pitch loop / barrel roll, seen from behind and above (2D test view only) ---------- */
 const SV={N:[0,0,1.7],L:[-1.15,0,-1],R:[1.15,0,-1],C:[0,0,-.55],T:[0,.5,-.75],B:[0,-.28,-.7],E:[0,0,-1.05]};
 const SF=[['N','L','T',1],['N','T','R',1],['T','L','C',1],['T','C','R',1],['N','B','L',0],['N','R','B',0],['B','C','L',0],['B','R','C',0]];
 function drawShip(X,Y,S,pitch,roll,alpha){
@@ -331,7 +358,7 @@ function drawShip(X,Y,S,pitch,roll,alpha){
   g.restore();
 }
 
-/* ---------- gray-box render (2D, lite): a road, cues lie on it ---------- */
+/* ---------- flat 2D view: TEST SCAFFOLDING ONLY (D-22), reachable with ?2d=1. Not a playable fallback. ---------- */
 /* perspective: screen position is linear in time-to-arrival, so equal time gaps give equal screen gaps */
 const DMAX=1.6, FAR=0.45;   // [TUNE]
 function S(d){return 1-(1-FAR)*Math.min(Math.max(d,0),DMAX)/DMAX}
@@ -404,5 +431,5 @@ function vinyl(t){
     g.lineWidth=5;g.beginPath();g.arc(0,0,R-4,a0,a1);g.stroke()}
   g.fillStyle='#f7a';g.beginPath();g.arc(0,0,10,0,7);g.fill();g.fillStyle='#fff';g.fillRect(12,-1,3,3);g.restore();
 }
-window.RES_DEBUG={get run(){return run},get t(){return clock&&clock()},get save(){return save},get res3d(){return RES3D_ON}};
+window.RES_DEBUG={get run(){return run},get t(){return clock&&clock()},get save(){return save},get res3d(){return RES3D_ON},get gfx(){return RES3D_ON?RES3D.debug():null}};
 </script></body></html>
