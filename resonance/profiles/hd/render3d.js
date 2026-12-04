@@ -463,6 +463,39 @@
       this.renderer.render(this.scene, this.camera);
     },
 
+    /* ---------- energy wall adapter (profiles/hd/energywall.js) ----------
+       Same road math as the cues: a point at song time tau is (rx, ry, z) with rx/ry from _c(tau) minus the centre
+       at the current time, and z = -(tau - t) * Z_PER_S. The frame comes from the road's own tangent (_dc), so a wall
+       sits exactly on the road where the ship will be. */
+    setFxClock(t) { this._t = t; },
+    fxAdapter() {
+      const self = this, p0 = new THREE.Vector3(), tc = { x: 0, y: 0 }, tb = { x: 0, y: 0 }, dv = { x: 0, y: 0 };
+      const R = { x: 1, y: 0, z: 0 };
+      return {
+        scene: this.scene, camera: this.camera, look: 2.0,
+        roadWidth: () => 2 * ROAD_HALF_W,
+        laneOffset: x => x * LANE,
+        shipHeight: () => HOVER_SHIP,
+        wallHeight: () => 2.8,
+        wingSpan: () => 1.2,
+        scroll: v => v.set(0, 0, Z_PER_S),
+        viewportHeight: () => (self.renderer && self.renderer.domElement ? self.renderer.domElement.height : innerHeight),
+        frameAt(dt, o) {
+          const t = self._t || 0, tau = t + dt;
+          self._c(tau, tc); self._c(t, tb); self._dc(tau, dv);
+          // road point, on the surface (ry is the road's height relative to the current centre)
+          o.p.set(tc.x - tb.x, tc.y - tb.y + 0.02, -(tau - t) * Z_PER_S);
+          // forward = along the road (away from the camera), from the centre's slope
+          let fx = dv.x, fy = dv.y, fz = -Z_PER_S; const m = Math.hypot(fx, fy, fz);
+          fx /= m; fy /= m; fz /= m;
+          o.f.set(fx, fy, fz);
+          // right = forward x up, up = right x forward (keeps the wall upright on a slope)
+          o.r.set(-fz, 0, fx).normalize();
+          o.u.set(o.r.y * fz - o.r.z * fy, o.r.z * fx - o.r.x * fz, o.r.x * fy - o.r.y * fx).normalize();
+          return o;
+        }
+      };
+    },
     debug() { return { profile: this.profile, gate: this.gateStyle, gates: this._gates.length, pads: this._pads.length, pr: this._pr, rows: this._rows }; }
   };
   root.RES3D = RES3D;
