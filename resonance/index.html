@@ -27,7 +27,7 @@ small{opacity:.7}
 <div id="ver">RESONANCE rd-v1</div><div id="err"></div>
 <canvas id="c3d"></canvas>
 <canvas id="c"></canvas>
-<button id="pulse">PULSE</button>
+<button id="pulse">ROLL</button>
 <div class="ov" id="menu">
   <h2 style="margin:0">RESONANCE</h2>
   <div id="topbar">Energy <b id="nrg">0</b>
@@ -38,7 +38,7 @@ small{opacity:.7}
    &nbsp;<label><input type="checkbox" id="ghostToggle" checked> Show ghost</label>
    &nbsp;Gate <select id="gateSel"><option value="mercury">mercury</option><option value="nova">mini-nova</option></select></div>
   <button id="go">Start</button>
-  <small>Move mouse / drag finger / A-D or arrows to steer left-right (instant) · Space / click / PULSE button for pulses · silences = flip special · ?full / ?lite force the graphics profile, ?gate=mercury|nova picks the cue gate, ?bot=1 autoplay, ?2d=1 flat test view (test only, not a playable fallback)</small>
+  <small>Move mouse / drag finger / A-D or arrows to steer left-right (instant) · Space / click / ROLL button = barrel roll through the energy walls · silences = flip special · ?full / ?lite force the graphics profile, ?gate=mercury|nova picks the cue gate, ?bot=1 autoplay, ?2d=1 flat test view (test only, not a playable fallback)</small>
   <div id="msg"></div><div id="log"></div>
 </div>
 <div class="ov hide" id="res"><h2 id="rt"></h2><div id="rs"></div><button id="again">Menu</button></div>
@@ -68,11 +68,12 @@ small{opacity:.7}
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script src="profiles/hd/render3d.js"></script>
+<script src="profiles/hd/energywall.js"></script>
 <script src="core/core.js"></script>
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='rd-v1', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v2', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
@@ -86,6 +87,10 @@ let lvl=2,hitRun=0,lastHits=0,lastMiss=0,failT=null,graceUntil=0,lastLvl=-1;   /
 let mom=[];   // cinematic moments for this run (D-20), planned in begin()
 let world=RESPROG.WORLDS[0], state='menu', run=null, cm=null, man=null, aud=null, clock=null, bot=null, lastF=0,lastT=0, hollowUntil=0, flash=0, burst=0, lastDt=0;
 let ghostPath=null, ghostSamples=[];
+/* pulse cue = anti-tank energy wall (D-31 proposed): the player barrel-rolls through it. The press is still judged by the core
+   exactly like the old Pulse; the roll is the visual action, the wall is drawn by profiles/hd/energywall.js */
+const roller=window.ENERGYWALL?ENERGYWALL.makeRoller():{angle:0,rolling:false,press(){},update(){return 0},reset(){}};
+let wallFx=null;
 let showGhost=localStorage.getItem('res_showGhost')!=='0';
 $('ghostToggle').checked=showGhost;
 $('ghostToggle').onchange=()=>{showGhost=$('ghostToggle').checked;localStorage.setItem('res_showGhost',showGhost?'1':'0')};
@@ -178,7 +183,7 @@ const lerp=(a,b,u)=>a+(b-a)*u;
 function corr(){const portrait=W<H;return{cx:W/2,rw:portrait?W*.36:Math.min(W*.2,H*.4),hy:H*.07,sy:H*.86}}
 /* close-follow camera: lower horizon, ship nearer the middle of the screen, road a little wider. cam 0..1 comes from the core */
 function corrCam(cam){const c=corr();return{cx:c.cx,rw:c.rw*(1+.25*cam),hy:lerp(c.hy,H*.12,cam),sy:lerp(c.sy,H*.9,cam)}}
-function pressNow(){if(run&&clock)RES.press(run,clock())}
+function pressNow(){if(run&&clock){roller.press(clock());RES.press(run,clock())}}
 const setX=e=>{if(run&&!BOT){const c=corr();run.target.x=clamp((e.clientX-c.cx)/c.rw)}};
 cv.addEventListener('pointermove',setX);
 cv.addEventListener('pointerdown',e=>{setX(e);if(e.pointerType!=='touch')pressNow()});
@@ -264,6 +269,11 @@ async function begin(){
     RES3D.buildShip(save.parts.equipped,false).catch(()=>{});
     if(ghostPath)RES3D.buildShip(save.parts.equipped,true).catch(()=>{});
   }
+  roller.reset();if(wallFx){wallFx.dispose();wallFx=null}
+  if(RES3D_ON&&window.ENERGYWALL){
+    if(typeof RES3D.fxAdapter==='function'){try{wallFx=ENERGYWALL.create(THREE,RES3D.fxAdapter(),{quality:RES3D.profile==='lite'?'lite':'hd'});log('wall fx ok')}catch(e){console.warn('wall fx failed',e);log('wall fx FAILED (game continues without it)')}}
+    else log('wall fx off: RES3D.fxAdapter() missing in render3d.js')
+  }
   let silent=false;
   try{aud=new Audio3(world,man,man.musicStart,ctx0);await aud.start();clock=()=>aud.now()}
   catch(e){silent=true;aud=null;$('msg').textContent='Audio unavailable ('+e.message+'): playing silent.';const t0=performance.now()+300;clock=()=>man.musicStart+(performance.now()-t0)/1000}
@@ -298,6 +308,13 @@ function drawWave(u,c){g.save();g.strokeStyle='#f7a';g.lineWidth=2;
     const rx=W*(.15+.55*v),ry=rx*.22;g.globalAlpha=(1-v)*.8;g.beginPath();g.ellipse(c.cx,c.sy,rx,ry,0,0,7);g.stroke()}
   g.restore()}
 
+/* A pulse that resolves as a hit without a human press (bot, or core-side auto) still gets its barrel roll. */
+function watchPulses(t){
+  for(let i=Math.max(0,(run.next|0)-6);i<run.cues.length;i++){const q=run.cues[i];if(q.t>t+.3)break;
+    if(q.type!=='pulse')continue;const st=q.state||'pending';
+    if(q._seen!==st){const was=q._seen;q._seen=st;
+      if(was&&st!=='miss'&&st!=='pending'&&t-roller.lastPress>.25)roller.press(t)}}
+}
 /* ---------- frame ---------- */
 function frame(now){
   if(state!=='play')return;
@@ -305,6 +322,7 @@ function frame(now){
   if(keys.KeyA||keys.ArrowLeft)run.target.x=clamp(run.target.x-dt*3.5);if(keys.KeyD||keys.ArrowRight)run.target.x=clamp(run.target.x+dt*3.5);
   if(bot)bot(t);
   RES.step(run,t,dt);
+  watchPulses(t);roller.update(dt);
   ghostSamples.push([t,run.ship.x]);
   for(const e of run.events.splice(0)){
     if(e.type==='miss')flash=Math.max(flash,.5);
@@ -322,7 +340,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 function finish(){
-  state='res';document.body.classList.remove('play');if(aud)aud.fade();
+  state='res';document.body.classList.remove('play');if(aud)aud.fade();if(wallFx)wallFx.reset();
   const r=RES.result(run);window.RES_LAST=r;
   const ghost=RESPROG.compactGhost(ghostSamples);
   const rep=RESPROG.applyRunResult(save,world,r,ghost);
@@ -391,7 +409,7 @@ function draw2D(t,cam,cp,op,gp){
     g.strokeStyle=col;g.fillStyle=col;g.lineWidth=Math.max(1,3.5*P(c,Math.max(d,0),0).s);
     if(q.type==='ring'){const p=P(c,Math.max(d,0)*1,q.x),rx=run.cfg.span*c.rw*p.s;g.beginPath();g.ellipse(p.x,p.y,rx,rx*0.35,0,0,7);g.stroke();
       if(q.state==='pending'){g.globalAlpha*=.25;g.fill()}}
-    else{const l=P(c,Math.max(d,0),-1),r=P(c,Math.max(d,0),1);g.beginPath();g.moveTo(l.x,l.y);g.lineTo(r.x,r.y);g.stroke()}
+    else{const l=P(c,Math.max(d,0),-1),r=P(c,Math.max(d,0),1);g.save();g.strokeStyle=q.state==='miss'?'#f55':q.state==='pending'?'#ff7a2a':'#8f8';g.lineWidth=Math.max(2,7*l.s);g.setLineDash([10*l.s,6*l.s]);g.beginPath();g.moveTo(l.x,l.y);g.lineTo(r.x,r.y);g.stroke();g.restore()}   /* energy wall (2D test view) */
   }
   g.globalAlpha=1;
   // flip / landing burst on the road
@@ -410,8 +428,13 @@ function draw(t){
   g.clearRect(0,0,W,H);
   const cam=run.cam,cp=CINE.pose(mom,t),op=outroP(t);
   const gp=showGhost?ghostPath:null, gx=gp?RESPROG.ghostX(gp,t):null;
-  if(RES3D_ON)RES3D.render({run,cm,t,cp,cam,op,dt:lastDt,ghostPath:gp});
-  else draw2D(t,cam,cp,op,gp);
+  /* the barrel roll rides on run.roll for the duration of the render only; core state is restored right after */
+  const roll0=run.roll;run.roll=roll0+roller.angle;
+  try{
+    if(wallFx)wallFx.update({run,t,dt:lastDt,rolling:roller.rolling,rollAngle:roller.angle});
+    if(RES3D_ON)RES3D.render({run,cm,t,cp,cam,op,dt:lastDt,ghostPath:gp});
+    else draw2D(t,cam,cp,op,gp);
+  }finally{run.roll=roll0}
 
   g.fillStyle='#d7dbe6';g.textAlign='left';g.font='13px system-ui';
   const lead=cm.startMark-t;g.fillText(`${cm.title}  ${t<cm.startMark?'lead-in '+lead.toFixed(1)+'s':fmt(t-cm.startMark)}`,12,34);
