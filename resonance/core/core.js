@@ -5,6 +5,11 @@
   const CAM_EDGE = 0.45;  // [TUNE] seconds to push the camera in / pull it back
   const FLIP_LEAD = 0.3, FLIP_TAIL = 0.35, FLIP_BEATS = 4; // [TUNE] one flip per 4 beats, never touching the landing
   const OUTRO_MAX = 8;    // [TUNE] seconds of flips in the final silence
+  /* D-28: one per-phrase ladder (levels 0..4) replaces the global 9-hit streak. A phrase is "secured" once enough of
+     its cues are hit that it can no longer go hollow (hit >= total - allowed, the same 70% as D-15): that raises the
+     level by one. A phrase that becomes impossible (it goes hollow, unshielded) lowers it by one; at level 0 it ends
+     the run (game over). Failures inside the grace window, counted from the start mark, never lower the level. */
+  const LADDER_MAX = 4, LADDER_START = 2, GRACE_S = 6; // [TUNE]
   const TIERS = { easy: { easy: 1 }, normal: { easy: 1, normal: 1 }, elite: { easy: 1, normal: 1, elite: 1 } };
   const ss = u => u * u * (3 - 2 * u);
 
@@ -43,7 +48,7 @@
     flights.forEach(f => { f.plan = flipPlan(cm, f); });
     const inFlight = t => flights.some(f => t >= f.t0 && t < f.end);
     const cues = cm.cues.filter(c => TIERS[tier][c.tier || 'easy'] && !inFlight(c.t)).map((c, i) => Object.assign({ id: i, state: 'pending' }, c));
-    const phr = cm.phrases.map(p => ({ id: p.id, t0: p.t0, t1: p.t1, total: 0, hit: 0, missed: 0, allowed: 0, hollow: false, shielded: false, done: false }));
+    const phr = cm.phrases.map(p => ({ id: p.id, t0: p.t0, t1: p.t1, total: 0, hit: 0, missed: 0, allowed: 0, hollow: false, shielded: false, done: false, secured: false, aborted: false }));
     cues.forEach(c => { phr[c.phrase].total++; });
     phr.forEach(p => { p.allowed = Math.floor(p.total * (1 - HEAR_RATIO)); }); // may miss up to 30% of a phrase and still hear it
     return {
@@ -51,13 +56,27 @@
       cam: 0, lift: 0, pitch: 0, roll: 0, flipI: -1, flipKind: 'pitch', flipCount: 0, landings: [],
       ship: { x: 0, y: 0 }, target: { x: 0, y: 0 },
       presses: [], events: [], next: 0, silence: false, shields: opt.shields || 0,
+      ladder: { level: opt.startLevel != null ? opt.startLevel : LADDER_START, over: false, overT: null, ups: 0, downs: 0 },
       stats: { perfect: 0, good: 0, miss: 0, combo: 0, max: 0, dust: 0 },
       cfg: {
         span: opt.span != null ? opt.span : 0.2, perfect: opt.perfect != null ? opt.perfect : 0.05,
         good: opt.good != null ? opt.good : 0.12, magnet: opt.magnet || 0,
-        calib: (opt.calibMs || 0) / 1000, speed: BASE_SPEED * (opt.agility || 1)
+        calib: (opt.calibMs || 0) / 1000, speed: BASE_SPEED * (opt.agility || 1),
+        grace: opt.grace != null ? opt.grace : GRACE_S
       }
     };
+  }
+
+  function ladderUp(run, t) {
+    const L = run.ladder; if (L.over || L.level >= LADDER_MAX) return;
+    L.level++; L.ups++; run.events.push({ type: 'level', level: L.level, dir: 1, t });
+  }
+  function ladderFail(run, t) {
+    const L = run.ladder; if (L.over || t < run.cm.startMark + run.cfg.grace) return;
+    if (L.level > 0) { L.level--; L.downs++; run.events.push({ type: 'level', level: L.level, dir: -1, t }); return; }
+    L.over = true; L.overT = t;   // game over: whatever has not been played yet counts as not heard
+    run.phr.forEach(p => { if (!p.done && !p.hollow) { p.hollow = true; p.aborted = true; } });
+    run.events.push({ type: 'gameover', t });
   }
 
   function grade(run, c, g) {
@@ -67,10 +86,12 @@
       run.events.push({ type: 'miss', phrase: c.phrase, t: c.t });
       if (!p.hollow && !p.shielded && p.missed > p.allowed) {
         if (run.shields > 0) { run.shields--; p.shielded = true; run.events.push({ type: 'shield', phrase: c.phrase, left: run.shields }); }
-        else { p.hollow = true; run.events.push({ type: 'hollow', phrase: c.phrase, until: p.t1 }); }
+        else { p.hollow = true; run.events.push({ type: 'hollow', phrase: c.phrase, until: p.t1 }); ladderFail(run, c.t); }
       }
     } else {
-      c.state = g; s[g]++; s.combo++; s.max = Math.max(s.max, s.combo); run.phr[c.phrase].hit++;
+      const p = run.phr[c.phrase];
+      c.state = g; s[g]++; s.combo++; s.max = Math.max(s.max, s.combo); p.hit++;
+      if (!p.secured && p.total > 0 && p.hit >= p.total - p.allowed) { p.secured = true; ladderUp(run, c.t); }
       run.events.push({ type: 'hit', grade: g, id: c.id });
     }
   }
@@ -135,7 +156,8 @@
     const shieldsUsed = run.phr.filter(p => p.shielded).length, full = heard === n;
     return {
       heardFrac: heard / n, heard, phrases: n, full, pure: full && shieldsUsed === 0, shieldsUsed,
-      energy: Math.round(100 * heard / n) + run.stats.dust, stats: run.stats
+      energy: Math.round(100 * heard / n) + run.stats.dust, stats: run.stats,
+      ladder: { level: run.ladder.level, ups: run.ladder.ups, downs: run.ladder.downs, over: run.ladder.over }
     };
   }
 
@@ -159,11 +181,11 @@
   function simulate(cm, tier, skill, seed, dtFn, opt) {
     const run = createRun(cm, tier, opt), bot = makeBot(run, skill, seed); let dt = 1 / 60;
     let t = cm.startMark - 2;
-    for (; t < cm.duration; t += dt) { if (dtFn) dt = dtFn(); bot(t); step(run, t, dt); if (isNaN(run.ship.x) || isNaN(run.pitch) || isNaN(run.roll) || isNaN(run.cam)) throw new Error('NaN'); }
+    for (; t < cm.duration; t += dt) { if (dtFn) dt = dtFn(); bot(t); step(run, t, dt); if (isNaN(run.ship.x) || isNaN(run.pitch) || isNaN(run.roll) || isNaN(run.cam) || !Number.isFinite(run.ladder.level)) throw new Error('NaN'); if (run.ladder.over && t > run.ladder.overT + 1.5) break; }
     step(run, t + 1, dt);
     const r = result(run); r.landings = run.landings; r.flights = run.flights.length; r.outro = run.flights.filter(f => f.land === null).length; r.flips = run.flipCount; r.maxDt = 0; return r;
   }
 
-  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED };
+  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, LADDER_MAX, LADDER_START, GRACE_S };
   if (typeof module !== 'undefined') module.exports = root.RES;
 })(typeof window !== 'undefined' ? window : globalThis);
