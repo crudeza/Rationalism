@@ -54,16 +54,36 @@ for (const w of WORLDS) {
   }
 }
 
-// 6. an Echo shield absorbs a phrase failure: no hollow, no level drop
+// 6. an Echo shield absorbs a phrase failure after the opening: no hollow, no level drop. (In the strict opening every
+//    miss costs a level whatever the shields: they protect phrases, not the opening.)
 {
-  const cm = load('cry-me-a-reverb'), d = drive(cm, 'normal', missAll, null, { shields: 99 });
-  ok(!d.run.ladder.over && d.run.ladder.downs === 0 && d.run.phr.every(p => !p.hollow) && d.run.phr.some(p => p.shielded), 'shields: failures are shielded, ladder untouched');
+  const cm = load('cry-me-a-reverb'); let b = null;
+  const d = drive(cm, 'normal', (t, run) => { if (!b) b = R.makeBot(run, 1, 7); if (t < cm.startMark + R.STRICT_S + 0.5) b(t); else missAll(t, run); }, null, { shields: 99 });
+  ok(!d.run.ladder.over && d.run.ladder.downs === 0 && d.run.phr.every(p => !p.hollow) && d.run.phr.some(p => p.shielded), 'shields: failures after the opening are shielded, ladder untouched');
+  const e = drive(cm, 'normal', missAll, null, { shields: 99 });
+  ok(e.run.ladder.over, 'shields do not save the strict opening: missing everything still ends the run');
 }
 
 // 7. headless simulate() agrees with the frame loop and reports the ladder
 {
   const cm = load('ganimedes'), s = R.simulate(cm, 'normal', 1, 7);
   ok(s.ladder && s.ladder.level === R.LADDER_MAX && !s.ladder.over, 'simulate(): perfect bot ends at level 4');
+}
+
+
+// 8. strict opening: one miss inside [GRACE_S, STRICT_S) after the mark costs exactly one level; the same single miss
+//    later (inside the phrase's 30% allowance) costs none; one miss inside the grace window costs none
+for (const w of WORLDS) {
+  const cm = load(w), tier = 'normal';
+  const probe = R.createRun(cm, tier), rings = probe.cues.filter(c => c.type === 'ring');
+  const one = (c) => { let b = null; return drive(cm, tier, (t, run) => { if (!b) b = R.makeBot(run, 1, 7); b(t); if (Math.abs(t - c.t) < 0.03) run.target.x = c.x >= 0 ? -1 : 1; }); };
+  const inStrict = rings.find(c => c.t >= cm.startMark + R.GRACE_S + 0.2 && c.t < cm.startMark + R.STRICT_S - 0.2);
+  const inGrace = rings.find(c => c.t >= cm.startMark + 0.2 && c.t < cm.startMark + R.GRACE_S - 0.2);
+  const later = rings.find(c => c.t >= cm.startMark + R.STRICT_S + 1 && probe.phr[c.phrase].allowed >= 1);
+  if (inStrict) { const d = one(inStrict); ok(d.run.ladder.downs === 1 && d.ev.some(e => e.type === 'level' && e.dir === -1 && Math.abs(e.t - inStrict.t) < 1e-9), w + ' strict: one miss at t=+' + (inStrict.t - cm.startMark).toFixed(1) + 's lowers exactly one level'); }
+  else console.log('note:', w, 'has no normal-tier ring in the strict window to probe');
+  if (inGrace) { const d = one(inGrace); ok(d.run.ladder.downs === 0, w + ' grace: one miss at t=+' + (inGrace.t - cm.startMark).toFixed(1) + 's costs no level'); }
+  if (later) { const d = one(later); ok(d.run.ladder.downs === 0 && !d.run.ladder.over, w + ' after the opening: a single miss inside the 30% allowance costs no level'); }
 }
 
 console.log(fail ? ('FAIL (' + fail + ')') : 'PASS');

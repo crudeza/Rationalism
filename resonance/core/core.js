@@ -9,7 +9,10 @@
      its cues are hit that it can no longer go hollow (hit >= total - allowed, the same 70% as D-15): that raises the
      level by one. A phrase that becomes impossible (it goes hollow, unshielded) lowers it by one; at level 0 it ends
      the run (game over). Failures inside the grace window, counted from the start mark, never lower the level. */
-  const LADDER_MAX = 4, LADDER_START = 2, GRACE_S = 6; // [TUNE]
+  const LADDER_MAX = 4, LADDER_START = 2, GRACE_S = 3, STRICT_S = 5; // [TUNE] seconds counted from the start mark
+  /* Strict opening (owner, 2026-12-06: "too easy"): during the first STRICT_S seconds after the mark every single miss
+     lowers the level by one, with no 70% allowance. The first GRACE_S seconds of that are still forgiven. After the
+     opening the per-phrase rule above takes over. Recovery is unchanged (securing a phrase raises the level). */
   const TIERS = { easy: { easy: 1 }, normal: { easy: 1, normal: 1 }, elite: { easy: 1, normal: 1, elite: 1 } };
   const ss = u => u * u * (3 - 2 * u);
 
@@ -62,7 +65,7 @@
         span: opt.span != null ? opt.span : 0.2, perfect: opt.perfect != null ? opt.perfect : 0.05,
         good: opt.good != null ? opt.good : 0.12, magnet: opt.magnet || 0,
         calib: (opt.calibMs || 0) / 1000, speed: BASE_SPEED * (opt.agility || 1),
-        grace: opt.grace != null ? opt.grace : GRACE_S
+        grace: opt.grace != null ? opt.grace : GRACE_S, strict: opt.strict != null ? opt.strict : STRICT_S
       }
     };
   }
@@ -82,12 +85,13 @@
   function grade(run, c, g) {
     const s = run.stats;
     if (g === 'miss') {
-      c.state = 'miss'; s.miss++; s.combo = 0; const p = run.phr[c.phrase]; p.missed++;
+      c.state = 'miss'; s.miss++; s.combo = 0; const p = run.phr[c.phrase]; p.missed++; let dropped = false;
       run.events.push({ type: 'miss', phrase: c.phrase, t: c.t });
       if (!p.hollow && !p.shielded && p.missed > p.allowed) {
         if (run.shields > 0) { run.shields--; p.shielded = true; run.events.push({ type: 'shield', phrase: c.phrase, left: run.shields }); }
-        else { p.hollow = true; run.events.push({ type: 'hollow', phrase: c.phrase, until: p.t1 }); ladderFail(run, c.t); }
+        else { p.hollow = true; run.events.push({ type: 'hollow', phrase: c.phrase, until: p.t1 }); ladderFail(run, c.t); dropped = true; }
       }
+      if (!dropped && c.t < run.cm.startMark + run.cfg.strict) ladderFail(run, c.t); // strict opening: every miss counts
     } else {
       const p = run.phr[c.phrase];
       c.state = g; s[g]++; s.combo++; s.max = Math.max(s.max, s.combo); p.hit++;
@@ -186,6 +190,6 @@
     const r = result(run); r.landings = run.landings; r.flights = run.flights.length; r.outro = run.flights.filter(f => f.land === null).length; r.flips = run.flipCount; r.maxDt = 0; return r;
   }
 
-  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, LADDER_MAX, LADDER_START, GRACE_S };
+  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, LADDER_MAX, LADDER_START, GRACE_S, STRICT_S };
   if (typeof module !== 'undefined') module.exports = root.RES;
 })(typeof window !== 'undefined' ? window : globalThis);
