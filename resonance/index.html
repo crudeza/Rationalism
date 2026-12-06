@@ -24,7 +24,7 @@ body.play #pulse{display:block}
 small{opacity:.7}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 </style></head><body>
-<div id="ver">RESONANCE rd-v4</div><div id="err"></div>
+<div id="ver">RESONANCE rd-v5</div><div id="err"></div>
 <canvas id="c3d"></canvas>
 <canvas id="c"></canvas>
 <button id="pulse">ROLL</button>
@@ -73,7 +73,7 @@ small{opacity:.7}
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='rd-v4', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v5', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
@@ -152,10 +152,15 @@ class Audio3{
     bus.connect(mk('highpass',200)).connect(mk('lowpass',3000)).connect(this.gM);
     bus.connect(mk('highpass',3000)).connect(this.gH);
     this.kL=x.createGain();this.kM=x.createGain();this.kH=x.createGain();this.gL.connect(this.kL);this.gM.connect(this.kM);this.gH.connect(this.kH);
-    [this.kL,this.kM,this.kH].forEach(k=>k.connect(this.master));this.master.connect(x.destination);this.bus=bus}
-  setLevel(l){const t=this.ctx.currentTime;   // D-28: lows (kick base) never cut; mids and highs open with the level [TUNE]
-    const L=1,M=[0,.5,1,1,1][l]||0,H=[0,0,0,.5,1][l]||0;
-    [[this.kL,L],[this.kM,M],[this.kH,H]].forEach(([n,v])=>n.gain.setTargetAtTime(v,t,0.25))}
+    this.dampL=mk('lowpass',20000);this.kL.connect(this.dampL).connect(this.master);[this.kM,this.kH].forEach(k=>k.connect(this.master));
+    this.master.connect(x.destination);this.bus=bus;this.lv=null}
+  /* Level 0..4. Losing a level cuts drastically (fast), regaining one comes back gently [TUNE]. Order of loss as the level falls:
+     highs go first (level 3), then the mids (2 half, 1 gone), and only at level 0, the last step before game over, the lows are
+     damped (quieter and muffled). The kick is full until then. */
+  setLevel(l){const t=this.ctx.currentTime,down=this.lv!=null&&l<this.lv,tc=down?0.05:0.25;this.lv=l;
+    const L=l>=1?1:0.5, M=[0,0,.5,1,1][l]||0, H=l>=4?1:0, cutoff=l>=1?20000:100;
+    [[this.kL,L],[this.kM,M],[this.kH,H]].forEach(([n,v])=>n.gain.setTargetAtTime(v,t,tc));
+    this.dampL.frequency.setTargetAtTime(cutoff,t,l>=1?0.25:0.08)}
   /* game over (D-28): cuts everything, with its own falling sting, distinct from the ladder's level changes */
   cut(){const x=this.ctx,t=x.currentTime;this.master.gain.cancelScheduledValues(t);this.master.gain.setTargetAtTime(0,t,0.06);
     try{const o=x.createOscillator(),g=x.createGain();o.type='sawtooth';o.frequency.setValueAtTime(330,t);o.frequency.exponentialRampToValueAtTime(40,t+0.7);
