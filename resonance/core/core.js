@@ -1,6 +1,10 @@
 /* RESONANCE core: cues, scoring, silences. No rendering, no audio: runs headless (bot) and in the browser. */
 (function (root) {
   const BASE_SPEED = 1.6; // normalised corridor units/s, same as validate_cuemap.py
+  /* R2 (centre hit): only the ship's centre line is judged against the gate centre; the GLB model size never counts.
+     The accepted half-width is span * HIT_CORE, so the Span upgrade still widens it, but from a narrower base.
+     Good = |dx| <= span*HIT_CORE, Perfect = half of that. The gate drawn by render3d has exactly the Good radius. */
+  const HIT_CORE = 0.6;   // [TUNE] 1 = old behaviour (full span)
   const HEAR_RATIO = 0.7; // [TUNE] share of a phrase's cues that must be hit for it to stay full
   const CAM_EDGE = 0.45;  // [TUNE] seconds to push the camera in / pull it back
   const FLIP_LEAD = 0.3, FLIP_TAIL = 0.35, FLIP_BEATS = 4; // [TUNE] one flip per 4 beats, never touching the landing
@@ -64,6 +68,7 @@
       cfg: {
         span: opt.span != null ? opt.span : 0.2, perfect: opt.perfect != null ? opt.perfect : 0.05,
         good: opt.good != null ? opt.good : 0.12, magnet: opt.magnet || 0,
+        core: opt.core != null ? opt.core : HIT_CORE,
         calib: (opt.calibMs || 0) / 1000, speed: BASE_SPEED * (opt.agility || 1),
         grace: opt.grace != null ? opt.grace : GRACE_S, strict: opt.strict != null ? opt.strict : STRICT_S
       }
@@ -146,7 +151,8 @@
       } else {
         if (t < tj) break;
         const e = Math.abs(run.ship.x - c.x) * (1 - cf.magnet); // Magnet: gentle pull toward the nearest ring
-        grade(run, c, e <= cf.span * 0.5 ? 'perfect' : e <= cf.span ? 'good' : 'miss');
+        const hw = cf.span * cf.core; // centre-line half-width of the gate
+        grade(run, c, e <= hw * 0.5 ? 'perfect' : e <= hw ? 'good' : 'miss');
       }
     }
     run.presses = run.presses.filter(p => t - p < 0.3);
@@ -190,6 +196,6 @@
     const r = result(run); r.landings = run.landings; r.flights = run.flights.length; r.outro = run.flights.filter(f => f.land === null).length; r.flips = run.flipCount; r.maxDt = 0; return r;
   }
 
-  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, LADDER_MAX, LADDER_START, GRACE_S, STRICT_S };
+  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, HIT_CORE, LADDER_MAX, LADDER_START, GRACE_S, STRICT_S };
   if (typeof module !== 'undefined') module.exports = root.RES;
 })(typeof window !== 'undefined' ? window : globalThis);
