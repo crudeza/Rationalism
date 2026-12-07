@@ -32,6 +32,14 @@
     lite: { glb: 'lite', pr: 1.5, aa: false, rows: 32, pylonStep: 1.0, env: false, spikes: 2, innerRing: false }
   };
   const GATE_STYLES = ['mercury', 'nova'];
+  /* R2 (D-29 resolved as "both, selectable"): mercury is free; mini-nova unlocks with Full Resonance on this song.
+     Derived from save.songs[id].full, so save schema v1 is untouched. Change the song here to move the unlock. */
+  const GATE_UNLOCK = { mercury: null, nova: 'cry-me-a-reverb' };
+  function gateUnlocked(style, save) {
+    const need = GATE_UNLOCK[style]; if (!need) return true;
+    try { if (/[?&]gate=nova/.test(location.search)) return true; } catch (e) { /* test override */ }
+    return !!(save && save.songs && save.songs[need] && save.songs[need].full);
+  }
 
   /* Curve amplitude per difficulty and orientation (readability first: elite is dense, phones are narrow). */
   const TIER_K = { easy: 1, normal: 0.8, elite: 0.55 };
@@ -154,6 +162,14 @@
     _pa: 0, _pc: 0, _pn: 0, _prDropped: false,
 
     setProfile(p) { this.profile = (p === 'lite') ? 'lite' : 'hd'; },
+    isGateUnlocked(style, save) { return gateUnlocked(style, save); },
+    /* keeps a <select> in step with the save: locks mini-nova until earned and falls back to mercury if it is locked */
+    syncGateSelect(sel, save) {
+      const ok = gateUnlocked('nova', save), o = Array.prototype.find.call(sel.options, x => x.value === 'nova');
+      if (o) { o.disabled = !ok; o.textContent = ok ? 'mini-nova' : 'mini-nova (locked: Full Resonance on Cry Me A Reverb)'; }
+      if (!ok && sel.value === 'nova') { sel.value = 'mercury'; this.setGateStyle('mercury'); }
+      return this.gateStyle;
+    },
     setGateStyle(s) {
       s = GATE_STYLES.includes(s) ? s : 'mercury';
       if (s === this.gateStyle && this._gates.length) return;
@@ -412,6 +428,12 @@
         this.shipGroup.rotation.set(run.pitch, 0, run.roll);
       } else this.shipGroup.visible = false;
 
+      /* centre reticle: a small diamond on the road at the ship's centre line = the only point the gates judge */
+      if (!this._ret) {
+        this._ret = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.26, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+        this._ret.rotation.x = -Math.PI / 2; this._ret.rotation.z = Math.PI / 4; this.cueGroup.add(this._ret);
+      }
+      this._ret.visible = !!this._shipReady; this._ret.position.set(run.ship.x * LANE, 0.06, 0);
       let gx = null;
       if (ghostPath) gx = RESPROG.ghostX(ghostPath, t);
       if (gx != null && this.ghostGroup.children.length) {
@@ -444,7 +466,9 @@
       this._gates.forEach(g => { g.inUse = false; g.inst.group.visible = false; });
       this._pads.forEach(p => { p.inUse = false; p.mesh.visible = false; });
       this._pulses.forEach(p => { p.inUse = false; p.mesh.visible = false; });
-      const R = Math.max(0.55, (run.cfg ? run.cfg.span : 0.2) * LANE), cues = run.cues, sl = this._slope, c = this._tmp;
+      /* R2: the drawn gate is exactly the Good zone (core: span * HIT_CORE), judged on the ship's centre line only */
+      const core = run.cfg && run.cfg.core != null ? run.cfg.core : ((root.RES && root.RES.HIT_CORE) || 0.6);
+      const R = Math.max(0.55, (run.cfg ? run.cfg.span : 0.2) * core * LANE), cues = run.cues, sl = this._slope, c = this._tmp;
       for (let i = Math.max(0, run.next - 8); i < cues.length; i++) {
         const q = cues[i], u = q.t - t; if (u > T_AHEAD - 0.1) break; if (u < -0.4) continue;
         const k = u < 0 ? Math.min(1, -u / 0.4) : 0, fade = Math.min(1, (T_AHEAD - 0.1 - u) / 0.5), alpha = Math.max(0, (1 - k) * Math.max(0, fade));
@@ -456,7 +480,7 @@
           g.inst.group.position.set(px, ry + HOVER_SHIP + 0.2, z); g.inst.group.rotation.set(pit, yaw, 0);
           g.inst.update({ state: q.state, alpha, R, t, k, id: g.id });
           const pad = this._pad(q.state); pad.position.set(px, ry + 0.04, z); pad.rotation.set(-Math.PI / 2 + pit, 0, 0); pad.scale.set(2 * R, 2.2, 1); pad.material.opacity = 0.22 * alpha;
-        } else {
+        } else if (!this._wallFx) {   // the old flat bar is replaced by the energy wall (energywall.js)
           const mesh = this._pulse(q.state); mesh.position.set(rx, ry + HOVER_SHIP, z); mesh.rotation.set(pit, yaw, 0); mesh.material.opacity = alpha;
         }
       }
@@ -469,6 +493,7 @@
        sits exactly on the road where the ship will be. */
     setFxClock(t) { this._t = t; },
     fxAdapter() {
+      this._wallFx = true;
       const self = this, p0 = new THREE.Vector3(), tc = { x: 0, y: 0 }, tb = { x: 0, y: 0 }, dv = { x: 0, y: 0 };
       const R = { x: 1, y: 0, z: 0 };
       return {
@@ -476,7 +501,7 @@
         roadWidth: () => 2 * ROAD_HALF_W,
         laneOffset: x => x * LANE,
         shipHeight: () => HOVER_SHIP,
-        wallHeight: () => 2.8,
+        wallHeight: () => 3.4,
         wingSpan: () => 1.2,
         scroll: v => v.set(0, 0, Z_PER_S),
         viewportHeight: () => (self.renderer && self.renderer.domElement ? self.renderer.domElement.height : innerHeight),

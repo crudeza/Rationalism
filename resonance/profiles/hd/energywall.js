@@ -1,3 +1,7 @@
+/* ENERGYWALL v2 (R2, AT-field look) —
+   v2: walls RISE from the road (cells ignite bottom-up with a bright leading edge and sparks); a miss no longer
+   ripples: the field is dragged away from the ship, stretches, thins and TEARS, then snaps; a clean roll shatters the
+   whole surface into hundreds of splinters flying out from the impact point.
 /* ENERGYWALL v1 — RESONANCE: the Pulse cue is now an anti-tank energy field across the road.
    The player barrel-rolls (same input as the old Pulse press) and the ship breaks through it on the beat.
 
@@ -31,17 +35,21 @@ vec4 hexCoords(vec2 uv){vec2 r=vec2(1.,1.7320508),h=r*.5;vec2 a=mod(uv,r)-h,b=mo
 
 const wallVert = `
 varying vec2 vUv;
-uniform float uStrain; uniform vec2 uHit,uSize;
+uniform float uStrain,uStretch; uniform vec2 uHit,uSize;
 void main(){
   vUv=uv; vec3 p=position;
   vec2 d=(uv-uHit)*uSize;
   p.z-=uStrain*exp(-dot(d,d)*.05)*.9;          /* the field dents away from the incoming ship */
+  /* miss: the field is dragged away from the ship into a cone, pinched toward the contact point */
+  float g=exp(-dot(d,d)*.012), s=uStretch;
+  p.z-=s*(.4+s*7.)*g*(1.+.12*sin(uv.x*37.+uv.y*23.));
+  p.xy=mix(p.xy,uHit-.5,s*.38*g);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`;
 
 const wallFrag = `
 varying vec2 vUv;
-uniform float uTime,uCharge,uBreak,uBlock,uFade,uCell;
+uniform float uTime,uCharge,uBreak,uBlock,uFade,uCell,uRise,uStretch;
 uniform vec2 uHit,uSize;
 uniform vec3 uColA,uColB,uHot;
 ${common}
@@ -51,7 +59,8 @@ void main(){
   vec4 hc=hexCoords(q);
   float cell=hash21(hc.zw);
   float edge=.5-hexDist(hc.xy);        /* 0 on a cell border, .5 at the centre */
-  float line=smoothstep(.075,.0,edge);
+  float thin=1.+uStretch*2.5;                                  /* stretched cells thin out */
+  float line=smoothstep(.075/thin,.0,edge);
   float halo=smoothstep(.22,.0,edge)*.3;
   float sw=fract(vUv.y*1.6-uTime*(.22+.5*uCharge)+cell*.4);
   float sweep=smoothstep(.0,.1,sw)*smoothstep(.5,.1,sw);
@@ -75,6 +84,14 @@ void main(){
   float front=uBreak*(qs.x*1.05+6.);
   float k=dist+(cell*.7+vnoise(q*.6)*.5)*3.-front;
   float live=mix(1.,smoothstep(-.05,.35,k),brk);
+  /* rising from the road: cells ignite bottom-up, bright leading edge */
+  float ru=uRise*1.25;
+  float ig=1.-smoothstep(ru-.12,ru,vUv.y+cell*.10);
+  float lead=exp(-pow(vUv.y-(ru-.06),2.)*220.)*(1.-smoothstep(.9,1.,uRise))*step(.0001,uRise);
+  live*=ig;
+  /* miss: the stretched field tears open cell by cell, starting at the contact point */
+  float tearK=smoothstep(.4,1.,uStretch);
+  live*=1.-step(cell*.8+dist*.025+.1,tearK*1.35);
   float rim=brk*exp(-abs(k-.15)*4.5)*(1.-uBreak*.6)*(.25+.75*smoothstep(.2,.0,edge));   /* flares along cell edges, not whole cells */
   float ring=brk*exp(-pow((dist-front*1.1)*1.6,2.))*(1.-uBreak);
 
@@ -85,10 +102,11 @@ void main(){
 
   vec3 col=mix(uColA,uColB,clamp(vUv.y*.9+.2*sin(q.x*.35+uTime*.8),0.,1.));
   float e=line+halo+fill+arc+post*.8+top*.8+base*(.35+.65*stripes);
-  e*=scan*(1.+uCharge*.9);
+  e+=lead*2.2;
+  e*=scan*(1.+uCharge*.9+uStretch*uStretch*1.6);
   e+=rip*.45;
   vec3 rgb=col*e*live;
-  rgb+=uHot*(rim*2.2+ring*.9+impact*1.1);
+  rgb+=uHot*(rim*2.2+ring*.9+impact*1.1+lead*.8*ig+uStretch*uStretch*line*.5*live);
   rgb*=uFade;
   rgb=1.-exp(-rgb*1.25);               /* soft clamp: additive layers never burn out flat */
   gl_FragColor=vec4(rgb,1.);           /* blended ONE,ONE */
@@ -201,22 +219,22 @@ function create(THREE, ad, opt) {
   const M = new THREE.Matrix4();
 
   /* ---- walls ---- */
-  const wallGeo = new THREE.PlaneGeometry(1, 1, lite ? 10 : 28, lite ? 5 : 14);
+  const wallGeo = new THREE.PlaneGeometry(1, 1, lite ? 14 : 44, lite ? 7 : 18);
   const POOL = lite ? 4 : 6, walls = [], active = new Map();
   for (let i = 0; i < POOL; i++) {
     const mat = new THREE.ShaderMaterial(Object.assign({
       uniforms: { uTime: { value: 0 }, uCharge: { value: 0 }, uBreak: { value: 0 }, uBlock: { value: 0 }, uFade: { value: 1 },
-        uCell: { value: 1 }, uStrain: { value: 0 }, uHit: { value: new THREE.Vector2(.5, .2) }, uSize: { value: new THREE.Vector2(18, 9) },
+        uCell: { value: 1 }, uStrain: { value: 0 }, uRise: { value: 1 }, uStretch: { value: 0 }, uHit: { value: new THREE.Vector2(.5, .2) }, uSize: { value: new THREE.Vector2(18, 9) },
         uColA: { value: colA }, uColB: { value: colB }, uHot: { value: hot } },
       vertexShader: wallVert, fragmentShader: wallFrag, side: THREE.DoubleSide, defines: lite ? { LITE: 1 } : {} }, addBlend));
     const mesh = new THREE.Mesh(wallGeo, mat);
     mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 20;
     group.add(mesh);
-    walls.push({ mesh, mat, u: mat.uniforms, q: null, phase: 'idle', tr: 0, power: 1, hx: .5, hy: .2 });
+    walls.push({ mesh, mat, u: mat.uniforms, q: null, phase: 'idle', tr: 0, power: 1, hx: .5, hy: .2, acc: 0, snapped: false });
   }
 
   /* ---- shards (ring buffer of splinters) ---- */
-  const MAXS = lite ? 120 : 320;
+  const MAXS = lite ? 260 : 760;
   const sGeo = new THREE.BufferGeometry();
   const sPos = new Float32Array(MAXS * 3), sVel = new Float32Array(MAXS * 3), sInf = new Float32Array(MAXS * 4);
   for (let i = 0; i < MAXS; i++) { sInf[i * 4] = -1e3; sInf[i * 4 + 1] = 1; }
@@ -236,6 +254,32 @@ function create(THREE, ad, opt) {
       sPos[k * 3] = o.x + (r.x * cx + u.x * cy) * rad; sPos[k * 3 + 1] = o.y + (r.y * cx + u.y * cy) * rad; sPos[k * 3 + 2] = o.z + (r.z * cx + u.z * cy) * rad;
       sVel[k * 3] = (r.x * cx + u.x * cy - f.x * cz) * sp; sVel[k * 3 + 1] = (r.y * cx + u.y * cy - f.y * cz) * sp; sVel[k * 3 + 2] = (r.z * cx + u.z * cy - f.z * cz) * sp;
       sInf[k * 4] = T; sInf[k * 4 + 1] = .55 + Math.random() * .6; sInf[k * 4 + 2] = (.25 + Math.random() * .5) * (lite ? 1.3 : 1); sInf[k * 4 + 3] = Math.random();
+    }
+    sGeo.attributes.position.needsUpdate = sGeo.attributes.aVel.needsUpdate = sGeo.attributes.aInfo.needsUpdate = true;
+  }
+
+  /* whole-surface burst: splinters born all over the wall, thrown outward from the impact point and forward */
+  function emitWall(n, fr, W, H, hx, hy, power) {
+    for (let i = 0; i < n; i++) {
+      const k = sIdx; sIdx = (sIdx + 1) % MAXS;
+      const gx = (Math.random() + Math.random() + Math.random()) / 3, gy = Math.pow(Math.random(), 1.3);
+      const u = Math.random() < .55 ? clamp01(hx + (gx - .5) * .9) : Math.random(), v = Math.random() < .5 ? clamp01(hy + (gy - .3) * .9) : gy;
+      const lx = (u - .5) * W, ly = v * H, dx = u - hx, dy = (v - hy) * H / W, dl = Math.hypot(dx, dy) + .05;
+      const ox = dx / dl, oy = dy / dl, sp = (2 + Math.random() * 9) * (.6 + .6 * power) * (1.2 - Math.min(.7, dl));
+      const fw = (Math.random() * 6 - 1) * power;
+      sPos[k * 3] = fr.p.x + fr.r.x * lx + fr.u.x * ly; sPos[k * 3 + 1] = fr.p.y + fr.r.y * lx + fr.u.y * ly; sPos[k * 3 + 2] = fr.p.z + fr.r.z * lx + fr.u.z * ly;
+      sVel[k * 3] = fr.r.x * ox * sp + fr.f.x * fw; sVel[k * 3 + 1] = fr.r.y * ox * sp + fr.u.y * oy * sp + fr.f.y * fw + Math.random() * 2; sVel[k * 3 + 2] = fr.r.z * ox * sp + fr.u.z * oy * sp + fr.f.z * fw;
+      sInf[k * 4] = T; sInf[k * 4 + 1] = .6 + Math.random() * .9; sInf[k * 4 + 2] = (.14 + Math.random() * .4) * (lite ? 1.4 : 1); sInf[k * 4 + 3] = Math.random();
+    }
+    sGeo.attributes.position.needsUpdate = sGeo.attributes.aVel.needsUpdate = sGeo.attributes.aInfo.needsUpdate = true;
+  }
+  /* sparks along the leading edge while a wall rises from the road */
+  function emitRise(n, fr, W, H, ru) {
+    for (let i = 0; i < n; i++) {
+      const k = sIdx; sIdx = (sIdx + 1) % MAXS; const lx = (Math.random() - .5) * W, ly = Math.max(0, ru * H);
+      sPos[k * 3] = fr.p.x + fr.r.x * lx + fr.u.x * ly; sPos[k * 3 + 1] = fr.p.y + fr.r.y * lx + fr.u.y * ly; sPos[k * 3 + 2] = fr.p.z + fr.r.z * lx + fr.u.z * ly;
+      sVel[k * 3] = (Math.random() - .5) * 1.5; sVel[k * 3 + 1] = 1.5 + Math.random() * 3; sVel[k * 3 + 2] = (Math.random() - .5) * 1.5;
+      sInf[k * 4] = T; sInf[k * 4 + 1] = .35 + Math.random() * .4; sInf[k * 4 + 2] = (.1 + Math.random() * .16) * (lite ? 1.4 : 1); sInf[k * 4 + 3] = Math.random();
     }
     sGeo.attributes.position.needsUpdate = sGeo.attributes.aVel.needsUpdate = sGeo.attributes.aInfo.needsUpdate = true;
   }
@@ -298,10 +342,11 @@ function create(THREE, ad, opt) {
     w.tr = T; w.hx = clamp01(.5 + off / W); w.hy = clamp01(hgt / H);
     w.u.uHit.value.set(w.hx, w.hy);
     hitWorld.copy(F.p).addScaledVector(F.r, off).addScaledVector(F.u, hgt);
-    if (st === 'miss') { w.phase = 'block'; w.power = 1; flashOverlay(.35, .45); return; }
+    if (st === 'miss') { w.phase = 'tear'; w.power = 1; w.snapped = false; flashOverlay(.25, .4); return; }
     w.phase = 'break'; w.power = st === 'perfect' ? 1 : .7;
     const dense = T - lastBreak < .35; lastBreak = T;
-    emitShards(Math.round((lite ? 28 : 70) * w.power * (dense ? .55 : 1)), hitWorld, F.r, F.u, F.f, w.power);
+    emitShards(Math.round((lite ? 20 : 45) * w.power * (dense ? .55 : 1)), hitWorld, F.r, F.u, F.f, w.power);
+    emitWall(Math.round((lite ? 90 : 330) * w.power * (dense ? .55 : 1)), F, W, H, w.hx, w.hy, w.power);
     flashOverlay(.45 + .55 * w.power, .7);
   }
 
@@ -320,13 +365,13 @@ function create(THREE, ad, opt) {
       if (q.type !== 'pulse' || d < -.25 || active.has(q)) continue;
       const w = alloc(); if (!w) continue;
       w.q = q; w.phase = 'arrive'; w.tr = 0; w.mesh.visible = true; active.set(q, w);
-      w.u.uBreak.value = 0; w.u.uBlock.value = 0; w.u.uFade.value = 1; w.u.uStrain.value = 0;
+      w.u.uBreak.value = 0; w.u.uBlock.value = 0; w.u.uFade.value = 1; w.u.uStrain.value = 0; w.u.uStretch.value = 0; w.u.uRise.value = 0; w.acc = 0; w.snapped = false;
     }
 
     const { W, H } = dims();
     for (const w of Array.from(active.values())) {
       const q = w.q, d = q.t - t, st = q.state || 'pending', u = w.u;
-      ad.frameAt(w.phase === 'arrive' && st === 'pending' ? Math.max(d, 0) : d, F);   // an unresolved wall waits at the ship's nose
+      ad.frameAt(w.phase === 'tear' ? .1 : w.phase === 'arrive' && st === 'pending' ? Math.max(d, 0) : d, F);   // a torn wall stays pinned ahead of the nose while it stretches   // an unresolved wall waits at the ship's nose
       if (w.phase === 'arrive' && st !== 'pending') resolve(w, st, run);
       place(w, F, W, H);
       u.uTime.value = T; u.uCell.value = W / 14; u.uSize.value.set(W, H);
@@ -335,16 +380,26 @@ function create(THREE, ad, opt) {
         u.uHit.value.set(clamp01(.5 + ad.laneOffset(run.ship.x) / W), clamp01(hgt / H));
         u.uCharge.value = Math.pow(clamp01(1 - d / 1.2), 1.5);
         u.uStrain.value = sstep(.35, 0, d) * .9;
+        const ru = sstep(0, 1, clamp01((LOOK - .2 - d) / .95));   // rises from the road between ~1.95 s and ~1.0 s ahead
+        u.uRise.value = ru;
+        if (ru > .001 && ru < .999 && !lite) { w.acc += dt * 70; const n = w.acc | 0; if (n) { w.acc -= n; emitRise(n, F, W, H, ru * 1.25 - .06); } }
+        else if (ru > .001 && ru < .999) { w.acc += dt * 22; const n = w.acc | 0; if (n) { w.acc -= n; emitRise(n, F, W, H, ru * 1.25 - .06); } }
         if (d < -1.5) release(w);
       } else if (w.phase === 'break') {
-        const p = (T - w.tr) / .85; u.uStrain.value = 0; u.uCharge.value = 1;
+        const p = (T - w.tr) / .85; u.uStrain.value = 0; u.uCharge.value = 1; u.uRise.value = 1;
         u.uBreak.value = Math.max(.0005, 1 - Math.pow(1 - clamp01(p), 3));
         u.uFade.value = 1 - sstep(.8, 1, p);
         if (p >= 1.1) release(w);
-      } else if (w.phase === 'block') {
-        const p = (T - w.tr) / .6; u.uStrain.value = 0; u.uCharge.value = 1;
-        u.uBlock.value = Math.max(.0005, clamp01(p)); u.uFade.value = 1 - sstep(.35, 1, p);
-        if (p >= 1.05) release(w);
+      } else if (w.phase === 'tear') {
+        const p = (T - w.tr) / .95; u.uStrain.value = 0; u.uCharge.value = 1; u.uRise.value = 1;
+        u.uStretch.value = Math.pow(clamp01(p), 1.6);
+        u.uBlock.value = Math.max(.0005, clamp01(p * 3));
+        if (p >= 1 && !w.snapped) {            // the field gives way: snap, a few splinters, short white-red flash
+          w.snapped = true;
+          emitWall(lite ? 24 : 70, F, W, H, w.hx, w.hy, .5); flashOverlay(.4, .5);
+        }
+        u.uFade.value = 1 - sstep(1, 1.4, p);
+        if (p >= 1.45) release(w);
       }
     }
 
@@ -383,6 +438,6 @@ function create(THREE, ad, opt) {
   return { update, reset, dispose, group, walls, get active() { return active.size; } };
 }
 
-root.ENERGYWALL = { create, makeRoller, SHADERS, version: 'ew-v1' };
+root.ENERGYWALL = { create, makeRoller, SHADERS, version: 'ew-v2' };
 if (typeof module !== 'undefined') module.exports = root.ENERGYWALL;
 })(typeof window !== 'undefined' ? window : globalThis);
