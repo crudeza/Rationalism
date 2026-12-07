@@ -73,7 +73,7 @@ small{opacity:.7}
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='rd-v5', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v6', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
@@ -115,6 +115,7 @@ function pickGate(){
 }
 let gateStyle=pickGate(), RES3D_ON=false, res3dInit=Promise.resolve();
 $('gateSel').value=gateStyle;
+function syncGates(){ if(window.RES3D&&RES3D.syncGateSelect){RES3D.syncGateSelect($('gateSel'),save);gateStyle=RES3D.gateStyle||gateStyle;try{tagVer()}catch(e){}} }
 function tagVer(){$('ver').textContent='RESONANCE '+VER+(RES3D_ON?' · '+RES3D.profile+' · '+RES3D.gateStyle:FORCE2D?' · 2d test':'')}
 $('gateSel').onchange=()=>{gateStyle=$('gateSel').value;try{localStorage.setItem('res_gate',gateStyle)}catch(e){}
   if(window.RES3D&&RES3D_ON){RES3D.setGateStyle(gateStyle);tagVer()}};
@@ -252,11 +253,11 @@ $('bldBack').onclick=()=>{$('bld').classList.add('hide');$('menu').classList.rem
 $('openSave').onclick=()=>{$('svCode').value='';$('menu').classList.add('hide');$('sv').classList.remove('hide')};
 $('svBack').onclick=()=>{$('sv').classList.add('hide');$('menu').classList.remove('hide')};
 $('svExport').onclick=()=>{const c=RESPROG.exportCode(save);if(c){$('svCode').value=c;$('svCode').select();try{document.execCommand('copy')}catch(e){}}};
-$('svImport').onclick=()=>{const s=RESPROG.importCode($('svCode').value);if(s){save=s;renderTop();renderSongs();$('msg').textContent='Save loaded.';if(RES3D_ON)RES3D.buildShip(save.parts.equipped,false).catch(()=>{})}else $('msg').textContent='That code is not a valid save.'};
+$('svImport').onclick=()=>{const s=RESPROG.importCode($('svCode').value);if(s){save=s;renderTop();renderSongs();syncGates();$('msg').textContent='Save loaded.';if(RES3D_ON)RES3D.buildShip(save.parts.equipped,false).catch(()=>{})}else $('msg').textContent='That code is not a valid save.'};
 
 /* ---------- menu ---------- */
 $('cal').value=save.calibrationMs||0;
-renderTop();renderSongs();
+renderTop();renderSongs();syncGates();
 $('go').onclick=()=>begin().catch(e=>{showErr(e);$('msg').textContent='Could not start: '+e.message});
 $('again').onclick=()=>{$('res').classList.add('hide');$('menu').classList.remove('hide');state='menu';document.body.classList.remove('play');renderTop();renderSongs()};
 log('menu ok');
@@ -358,7 +359,7 @@ function finish(){
     `Perfect ${r.stats.perfect} · Good ${r.stats.good} · Miss ${r.stats.miss} · Best combo ${r.stats.max}`];
   rep.unlocks.forEach(u=>lines.push(u.type==='song'?`🔓 ${NAME[u.world]} unlocked!`:`🚀 ${u.ship.toUpperCase()} ship parts unlocked!`));
   $('rs').innerHTML=lines.join('<br>');
-  renderTop();renderSongs();
+  renderTop();renderSongs();syncGates();
   $('res').classList.remove('hide');
 }
 
