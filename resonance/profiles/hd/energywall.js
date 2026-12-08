@@ -1,4 +1,7 @@
-/* ENERGYWALL v2 (R2, AT-field look) —
+/* ENERGYWALL v3 (soft body) — the wall is now a spring-damper cloth simulated on the CPU (SOFT params, live-tunable via
+   manager.soft). It dents under the ship, flutters when charged, billows on a roll, and on a miss it loosens, gets dragged
+   and pinched toward the contact point before the shader tears it. Judging is unchanged.
+   ENERGYWALL v2 (R2, AT-field look) —
    v2: walls RISE from the road (cells ignite bottom-up with a bright leading edge and sparks); a miss no longer
    ripples: the field is dragged away from the ship, stretches, thins and TEARS, then snaps; a clean roll shatters the
    whole surface into hundreds of splinters flying out from the impact point.
@@ -35,16 +38,10 @@ vec4 hexCoords(vec2 uv){vec2 r=vec2(1.,1.7320508),h=r*.5;vec2 a=mod(uv,r)-h,b=mo
 
 const wallVert = `
 varying vec2 vUv;
-uniform float uStrain,uStretch; uniform vec2 uHit,uSize;
+uniform float uStrain,uStretch; uniform vec2 uHit,uSize;   /* kept for the fragment/API; deformation now comes from the CPU soft sim (ew-v3) */
 void main(){
-  vUv=uv; vec3 p=position;
-  vec2 d=(uv-uHit)*uSize;
-  p.z-=uStrain*exp(-dot(d,d)*.05)*.9;          /* the field dents away from the incoming ship */
-  /* miss: the field is dragged away from the ship into a cone, pinched toward the contact point */
-  float g=exp(-dot(d,d)*.012), s=uStretch;
-  p.z-=s*(.4+s*7.)*g*(1.+.12*sin(uv.x*37.+uv.y*23.));
-  p.xy=mix(p.xy,uHit-.5,s*.38*g);
-  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+  vUv=uv;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
 }`;
 
 const wallFrag = `
@@ -219,7 +216,10 @@ function create(THREE, ad, opt) {
   const M = new THREE.Matrix4();
 
   /* ---- walls ---- */
-  const wallGeo = new THREE.PlaneGeometry(1, 1, lite ? 14 : 44, lite ? 7 : 18);
+  const GX = lite ? 12 : 24, GY = lite ? 6 : 12;
+  /* soft-body parameters [TUNE]. k = stiffness (lower = floppier), c = coupling between neighbours (higher = cloth-like,
+     lower = jelly), damp = damping, flutter = idle waviness, push = dent under the ship, pull = miss drag, shock = roll burst, pin = foot anchoring */
+  const SOFT = Object.assign({ k: 9, c: 55, damp: 2.6, flutter: .55, push: 1, pull: 1, shock: 9, pin: 1 }, opt.soft || {});
   const POOL = lite ? 4 : 6, walls = [], active = new Map();
   for (let i = 0; i < POOL; i++) {
     const mat = new THREE.ShaderMaterial(Object.assign({
@@ -227,10 +227,62 @@ function create(THREE, ad, opt) {
         uCell: { value: 1 }, uStrain: { value: 0 }, uRise: { value: 1 }, uStretch: { value: 0 }, uHit: { value: new THREE.Vector2(.5, .2) }, uSize: { value: new THREE.Vector2(18, 9) },
         uColA: { value: colA }, uColB: { value: colB }, uHot: { value: hot } },
       vertexShader: wallVert, fragmentShader: wallFrag, side: THREE.DoubleSide, defines: lite ? { LITE: 1 } : {} }, addBlend));
-    const mesh = new THREE.Mesh(wallGeo, mat);
+    const geo = new THREE.PlaneGeometry(1, 1, GX, GY), N = geo.attributes.position.count, uvA = geo.attributes.uv.array, bpos = Float32Array.from(geo.attributes.position.array);
+    const sim = { n: N, bx: new Float32Array(N), by: new Float32Array(N), U: new Float32Array(N), V: new Float32Array(N), km: new Float32Array(N), gg: new Float32Array(N),
+      dx: new Float32Array(N), dy: new Float32Array(N), dz: new Float32Array(N), vx: new Float32Array(N), vy: new Float32Array(N), vz: new Float32Array(N) };
+    for (let n = 0; n < N; n++) { sim.bx[n] = bpos[n * 3]; sim.by[n] = bpos[n * 3 + 1]; sim.U[n] = uvA[n * 2]; sim.V[n] = uvA[n * 2 + 1];
+      const f = 1 - sim.V[n]; sim.km[n] = .4 + .6 * f + SOFT.pin * 6 * f * f * f; }   // anchored at the foot, floppy at the top
+    geo.attributes.position.setUsage(THREE.DynamicDrawUsage);
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 20;
     group.add(mesh);
-    walls.push({ mesh, mat, u: mat.uniforms, q: null, phase: 'idle', tr: 0, power: 1, hx: .5, hy: .2, acc: 0, snapped: false });
+    walls.push({ mesh, mat, geo, sim, u: mat.uniforms, q: null, phase: 'idle', tr: 0, power: 1, hx: .5, hy: .2, acc: 0, snapped: false });
+  }
+
+
+  /* ---- soft body (ew-v3): displacement field per wall, semi-implicit Euler, springs + neighbour coupling ---- */
+  function resetSim(w) { const s = w.sim; s.dx.fill(0); s.dy.fill(0); s.dz.fill(0); s.vx.fill(0); s.vy.fill(0); s.vz.fill(0); }
+  function softImpulse(w, mode, W, H) {       // one-off kick at the contact point
+    const s = w.sim, hx = w.hx, hy = w.hy, p = w.power || 1;
+    for (let n = 0; n < s.n; n++) {
+      const a = (s.U[n] - hx) * W, b = (s.V[n] - hy) * H, g = Math.exp(-(a * a + b * b) * .04), d = Math.hypot(a, b) + .3;
+      if (mode === 'break') { s.vz[n] -= SOFT.shock * p * g; s.vx[n] += (a / d) * SOFT.shock * .35 * p * g; s.vy[n] += (b / d) * SOFT.shock * .35 * p * g; }
+      else { s.vz[n] -= SOFT.shock * .6 * g; }
+    }
+  }
+  function softStep(w, dt, W, H) {
+    const s = w.sim, u = w.u, N = s.n, nx = GX + 1, ny = GY + 1;
+    const strain = u.uStrain.value, charge = u.uCharge.value, st = u.uStretch.value, hx = u.uHit.value.x, hy = u.uHit.value.y;
+    const loose = sstep(.1, .75, st), k0 = SOFT.k * (1 - .93 * loose), D = SOFT.damp * (1 - .5 * loose), c = SOFT.c;
+    const { dx, dy, dz, vx, vy, vz, U, V, km, gg } = s;
+    for (let n = 0; n < N; n++) { const a = (U[n] - hx) * W, b = (V[n] - hy) * H; gg[n] = Math.exp(-(a * a + b * b) * .05); }
+    const sub = Math.min(8, Math.ceil(dt * 90)), h = dt / sub;
+    for (let it = 0; it < sub; it++) {
+      for (let n = 0; n < N; n++) {
+        const ix = n % nx, iy = (n / nx) | 0; let lx = 0, ly = 0, lz = 0, m;
+        if (ix > 0) { m = n - 1; lx += dx[m] - dx[n]; ly += dy[m] - dy[n]; lz += dz[m] - dz[n]; }
+        if (ix < nx - 1) { m = n + 1; lx += dx[m] - dx[n]; ly += dy[m] - dy[n]; lz += dz[m] - dz[n]; }
+        if (iy > 0) { m = n - nx; lx += dx[m] - dx[n]; ly += dy[m] - dy[n]; lz += dz[m] - dz[n]; }
+        if (iy < ny - 1) { m = n + nx; lx += dx[m] - dx[n]; ly += dy[m] - dy[n]; lz += dz[m] - dz[n]; }
+        const kk = km[n] * k0, g = gg[n];
+        let fz = -kk * dz[n] - D * vz[n] + c * lz, fx = -2 * kk * dx[n] - D * vx[n] + c * lx, fy = -2 * kk * dy[n] - D * vy[n] + c * ly;
+        fz -= SOFT.push * 12 * strain * g;                                                   // dents away from the incoming ship
+        fz += SOFT.flutter * (Math.sin(T * 2.1 + U[n] * 7 + V[n] * 5) + .5 * Math.sin(T * 3.7 + U[n] * 13 - V[n] * 9)) * (.4 + charge) * (.3 + .7 * V[n]);
+        if (st > 0) {                                                                         // miss: dragged away and pinched toward the contact point
+          fz -= SOFT.pull * (.4 + st * 6) * g; fx += SOFT.pull * .5 * st * (hx - U[n]) * W * g; fy += SOFT.pull * .5 * st * (hy - V[n]) * H * g * .5;
+        }
+        vx[n] += fx * h; vy[n] += fy * h; vz[n] += fz * h;
+      }
+      for (let n = 0; n < N; n++) { dx[n] += vx[n] * h; dy[n] += vy[n] * h; dz[n] += vz[n] * h; }
+    }
+    const pa = w.geo.attributes.position.array;
+    for (let n = 0; n < N; n++) {
+      let z = dz[n], x = dx[n], y = dy[n];
+      if (!(z === z) || !(x === x) || !(y === y)) { resetSim(w); return; }
+      z = z < -18 ? -18 : z > 6 ? 6 : z;
+      pa[n * 3] = s.bx[n] + x / W; pa[n * 3 + 1] = s.by[n] + y / H; pa[n * 3 + 2] = z;
+    }
+    w.geo.attributes.position.needsUpdate = true;
   }
 
   /* ---- shards (ring buffer of splinters) ---- */
@@ -341,6 +393,7 @@ function create(THREE, ad, opt) {
     const { W, H } = dims(), off = ad.laneOffset(run.ship.x), hgt = ad.shipHeight ? ad.shipHeight() : H * .22;
     w.tr = T; w.hx = clamp01(.5 + off / W); w.hy = clamp01(hgt / H);
     w.u.uHit.value.set(w.hx, w.hy);
+    softImpulse(w, st === 'miss' ? 'miss' : 'break', W, H);
     hitWorld.copy(F.p).addScaledVector(F.r, off).addScaledVector(F.u, hgt);
     if (st === 'miss') { w.phase = 'tear'; w.power = 1; w.snapped = false; flashOverlay(.25, .4); return; }
     w.phase = 'break'; w.power = st === 'perfect' ? 1 : .7;
@@ -365,7 +418,7 @@ function create(THREE, ad, opt) {
       if (q.type !== 'pulse' || d < -.25 || active.has(q)) continue;
       const w = alloc(); if (!w) continue;
       w.q = q; w.phase = 'arrive'; w.tr = 0; w.mesh.visible = true; active.set(q, w);
-      w.u.uBreak.value = 0; w.u.uBlock.value = 0; w.u.uFade.value = 1; w.u.uStrain.value = 0; w.u.uStretch.value = 0; w.u.uRise.value = 0; w.acc = 0; w.snapped = false;
+      w.u.uBreak.value = 0; w.u.uBlock.value = 0; w.u.uFade.value = 1; w.u.uStrain.value = 0; w.u.uStretch.value = 0; w.u.uRise.value = 0; w.acc = 0; w.snapped = false; resetSim(w);
     }
 
     const { W, H } = dims();
@@ -401,6 +454,7 @@ function create(THREE, ad, opt) {
         u.uFade.value = 1 - sstep(1, 1.4, p);
         if (p >= 1.45) release(w);
       }
+      if (w.q) softStep(w, dt, W, H);
     }
 
     /* roll vortex: two ribbons at the wing tips while the ship spins (the 3D ship itself is rotated by the renderer) */
@@ -432,12 +486,12 @@ function create(THREE, ad, opt) {
   }
   function dispose() {
     reset(); ad.scene.remove(group); ad.camera.remove(ovMesh);
-    wallGeo.dispose(); sGeo.dispose(); ribL.geo.dispose(); ribR.geo.dispose(); ovMesh.geometry.dispose(); ovMesh.material.dispose(); trMat.dispose(); shards.material.dispose();
-    for (const w of walls) w.mat.dispose();
+    sGeo.dispose(); ribL.geo.dispose(); ribR.geo.dispose(); ovMesh.geometry.dispose(); ovMesh.material.dispose(); trMat.dispose(); shards.material.dispose();
+    for (const w of walls) { w.mat.dispose(); w.geo.dispose(); }
   }
-  return { update, reset, dispose, group, walls, get active() { return active.size; } };
+  return { update, reset, dispose, group, walls, soft: SOFT, get active() { return active.size; } };
 }
 
-root.ENERGYWALL = { create, makeRoller, SHADERS, version: 'ew-v2' };
+root.ENERGYWALL = { create, makeRoller, SHADERS, version: 'ew-v3' };
 if (typeof module !== 'undefined') module.exports = root.ENERGYWALL;
 })(typeof window !== 'undefined' ? window : globalThis);
