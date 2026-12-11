@@ -19,6 +19,7 @@
   const ROAD_HALF_W = 7.2, LANE = ROAD_HALF_W * 0.82;
   const LOOK_Z = 150, DMAX = 1.6, LOOK = 2.0;           // must match the values used in index.html
   const Z_PER_S = LOOK_Z / (LOOK * DMAX);               // world units per second of song time (46.875)
+  const ROAD_AHEAD = 9;   // seconds of road drawn ahead, so the track runs off to the horizon [TUNE]
   const T_BACK = 0.5, T_AHEAD = LOOK * DMAX + 0.1;      // road is sampled over [t - T_BACK, t + T_AHEAD]
   const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4;
   const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5;
@@ -28,8 +29,8 @@
 
   /* Budgets per profile ([TUNE]). Post-effects (bloom/aberration) are not implemented yet in either. */
   const PROFILES = {
-    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 64, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60, speedN: 150, farN: 16 },
-    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 32, pylonStep: 1.0, env: false, spikes: 2, innerRing: false, speedN: 50, farN: 6 }
+    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 120, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60, speedN: 150, farN: 16 },
+    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 64, pylonStep: 1.0, env: false, spikes: 2, innerRing: false, speedN: 50, farN: 6 }
   };
   const GATE_STYLES = ['mercury', 'nova'];
   const DECOR = 1.72;   // decorative outer ring radius relative to the Good zone (~ 1 / 0.6, the size rings had before D-34)
@@ -214,7 +215,7 @@
       this.renderer.setPixelRatio(this._pr);
       this.scene = new THREE.Scene();
       this.scene.fog = new THREE.Fog(FOG_COL, 70, 190);
-      this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 400);
+      this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 700);
       this.scene.add(new THREE.HemisphereLight(0x8fb8ff, 0x100818, 0.9));
       const sun = new THREE.DirectionalLight(0xbfe0ff, 1.1); sun.position.set(-8, 14, 6); this.scene.add(sun);
 
@@ -337,9 +338,23 @@
       const idx = []; for (let i = 0; i < N - 1; i++) { const a = 2 * i, b = a + 1, c = a + 2, d = a + 3; idx.push(a, c, b, b, c, d); }
       geo.setIndex(idx);
       geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(N * 2 * 2), 2));
-      this._ribbon = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: checkerTex(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+      this._ribbon = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
+        uniforms: { uT: { value: 0 }, uCol: { value: new THREE.Color(0x55ccff) } },
+        vertexShader: 'varying vec2 vUv; varying float vD; void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.); vD=-mv.z; gl_Position=projectionMatrix*mv; }',
+        /* energy-field road: translucent, tile grid as glowing lines (width grows with distance to avoid aliasing), bright shoulders,
+           a slow pulse travelling forward. uv is in tile units anchored to song time, so the grid scrolls exactly with the road. */
+        fragmentShader: 'varying vec2 vUv; varying float vD; uniform float uT; uniform vec3 uCol;' +
+          'void main(){ vec2 g=vec2(vUv.x*2.,vUv.y*2.); vec2 e=abs(fract(g-.5)-.5);' +
+          ' float w=.035+vD*.0014; float line=1.-smoothstep(0.,w,min(e.x,e.y));' +
+          ' float lf=1.-smoothstep(60.,200.,vD); float ff=1.-smoothstep(220.,520.,vD);' +
+          ' float ex=min(vUv.x,2.-vUv.x); float edge=exp(-ex*10.);' +
+          ' float pulse=.5+.5*sin(g.y*.7-uT*3.);' +
+          ' float a=(.03+.03*pulse)*ff+line*lf*(.26+.2*pulse)+edge*.5*(.35+.65*ff);' +
+          ' gl_FragColor=vec4(uCol,clamp(a,0.,1.)); }'
+      }));
       this._ribbon.frustumCulled = false; this.roadGroup.add(this._ribbon);
-      const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.6 });
+      const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.55, fog: false });
       this._edgeL = mkLine(N, edge(0x77ccff), false); this._edgeR = mkLine(N, edge(0xff77aa), false);
       this._dashPeriod = 0.3; this._dashMax = 24;
       this._dash = mkLine(this._dashMax * 2, new THREE.LineBasicMaterial({ color: 0x5a6688, transparent: true, opacity: 0.55 }), true);
@@ -394,7 +409,7 @@
     },
 
     _updateRoad(t) {
-      const N = this._rows, span = T_BACK + T_AHEAD, W = ROAD_HALF_W, b = this._base, c = this._tmp;
+      const N = this._rows, span = T_BACK + ROAD_AHEAD, W = ROAD_HALF_W, b = this._base, c = this._tmp;
       const rp = this._ribbon.geometry.attributes.position.array, el = this._edgeL.geometry.attributes.position.array, er = this._edgeR.geometry.attributes.position.array;
       for (let i = 0; i < N; i++) {
         const tau = t - T_BACK + i * span / (N - 1); this._c(tau, c);
@@ -404,7 +419,7 @@
       }
       const ua = this._ribbon.geometry.attributes.uv.array;
       for (let i = 0; i < N; i++) { const tau = t - T_BACK + i * span / (N - 1), v = tau * Z_PER_S / (TILE * 2); ua[4 * i] = 0; ua[4 * i + 1] = v; ua[4 * i + 2] = W / TILE; ua[4 * i + 3] = v; }
-      this._ribbon.geometry.attributes.uv.needsUpdate = true;
+      this._ribbon.geometry.attributes.uv.needsUpdate = true; this._ribbon.material.uniforms.uT.value = t;
       this._ribbon.geometry.attributes.position.needsUpdate = true; this._edgeL.geometry.attributes.position.needsUpdate = true; this._edgeR.geometry.attributes.position.needsUpdate = true;
 
       // centre dashes, anchored to absolute time
