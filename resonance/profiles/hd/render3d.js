@@ -1,4 +1,4 @@
-/* RESONANCE render3d.js (rd-v1) — the one 3D renderer, two budgets: profile 'hd' and profile 'lite' (D-22).
+/* RESONANCE render3d.js (rd-v2) — the one 3D renderer, two budgets: profile 'hd' and profile 'lite' (D-22).
    Same gameplay core, same cue maps, same code path; the profile only changes budgets (GLB variant, pixel ratio,
    antialias, rows in the road mesh, spike count, environment map). profiles/lite is no longer a 2D canvas: the
    old 2D gray-box in index.html is test scaffolding only (?2d=1), not a playable fallback.
@@ -12,7 +12,15 @@
      cue are anchored to the music clock (z = -(tau - t) * Z_PER_S), never to a cosmetic scroll speed.
    - Cues keep the exact same lane math as before: world x = road centre + cue.x * LANE. Hit size on screen now
      follows run.cfg.span, so the Span upgrade is visible.
-   Pivot convention for ships is unchanged (see bToThree). */
+   Pivot convention for ships is unchanged (see bToThree).
+
+   rd-v2 (scenery director, D-25 / D-30 proposal): a layer of GLB scenery from the W4 kit driven by SONG TIME only
+   (never frame time), so it never touches judging and every run of a song looks the same:
+   - overhead: gantries and floating signs pass over the road on phrase-sized beats;
+   - side: neon signs, holograms leaning over the road, per-level landmarks (crystals / monolith), anchored to the road;
+   - far parallax: giant background pieces that slowly approach and fade, far traffic crossing, a manta, a shoal of fish;
+   - silences: the big set piece no longer sits still: it flies past (enters from the horizon, crosses to a side).
+   Everything is optional: a piece missing from env_manifest.json is skipped. The look of each level is the THEMES table. */
 (function (root) {
   const ENV_MANIFEST = 'env_manifest.json', SHIPS_MANIFEST = 'ships_manifest.json';
   const SLOTS = ['HULL', 'WING_L', 'WING_R', 'ENGINE', 'POD_L', 'POD_R', 'TRAIL', 'DECAL'];
@@ -23,14 +31,38 @@
   const T_BACK = 0.5, T_AHEAD = LOOK * DMAX + 0.1;      // road is sampled over [t - T_BACK, t + T_AHEAD]
   const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4;
   const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5;
-  const SIL_KEYS = ['nebula', 'ringed_planet', 'light_creature'];
   const TWO_PI = Math.PI * 2;
   const FOG_COL = 0x0b0d12;
 
+  /* ---- scenery director tables ([TUNE] everything; the level themes are a proposal until the owner confirms them) ---- */
+  const SIL_KEYS = ['light_creature', 'manta', 'ringed_planet', 'nebula', 'far_colossus', 'far_ring'];
+  const SIL_D = 7;   // seconds one fly-by takes; a long silence chains several pieces
+  /* x = lateral distance from the road centre, y = height, s = scale, a = max opacity */
+  const SILSPEC = {
+    nebula: { x: 110, y: 28, s: 1.0, a: 0.5 }, ringed_planet: { x: 120, y: 46, s: 2.2, a: 1 },
+    light_creature: { x: 38, y: 20, s: 3.6, a: 1 }, manta: { x: 30, y: 30, s: 2.8, a: 1 },
+    far_colossus: { x: 150, y: -30, s: 1.2, a: 1 }, far_ring: { x: 0, y: 95, s: 0.9, a: 1 }
+  };
+  const FARSPEC = {
+    far_spire: { x: 170, y: -80, s: 1.0 }, far_colossus: { x: 150, y: -40, s: 1.1 }, far_ring: { x: 30, y: 110, s: 1.0, spin: 1 },
+    moon: { x: 130, y: 70, s: 1.3, spin: 1 }, ringed_planet: { x: 140, y: 50, s: 2.4, spin: 1 }, nebula: { x: 120, y: 35, s: 1.0 }
+  };
+  const THEMES = {
+    'cry-me-a-reverb':   { far: ['far_spire', 'far_ring', 'ringed_planet'], land: ['crystal_spire'], holo: ['holo_head', 'holo_wave', 'holo_globe'], neon: ['neon_ring', 'neon_bars', 'neon_arrow'] },
+    'nueva-anormalidad': { far: ['far_ring', 'far_colossus', 'far_spire'], land: ['monolith'],       holo: ['holo_globe', 'holo_wave'],            neon: ['neon_arrow', 'neon_bars'] },
+    'ganimedes':         { far: ['moon', 'ringed_planet', 'far_colossus'], land: ['crystal_spire', 'monolith'], holo: ['holo_wave', 'holo_head'],  neon: ['neon_ring', 'neon_arrow'] },
+    'default':           { far: ['far_spire', 'far_ring'], land: ['crystal_spire'], holo: ['holo_wave'], neon: ['neon_bars', 'neon_arrow'] }
+  };
+  const TRAFFIC = ['traffic_craft', 'traffic_convoy', 'traffic_drone'];
+  const TRAFFIC_SCALE = { traffic_craft: 3.2, traffic_convoy: 2.4, traffic_drone: 3.2 };
+  const NEON_SCALE = { neon_ring: 1.6, neon_arrow: 1.3, neon_bars: 1.3 };
+
   /* Budgets per profile ([TUNE]). Post-effects (bloom/aberration) are not implemented yet in either. */
   const PROFILES = {
-    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 120, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60, speedN: 150, farN: 16 },
-    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 64, pylonStep: 1.0, env: false, spikes: 2, innerRing: false, speedN: 50, farN: 6 }
+    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 120, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60, speedN: 150, farN: 16,
+            dir: { far: 3, traffic: 6, manta: 2, fish: 14, holo: true, sky: true, land: true } },
+    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 64, pylonStep: 1.0, env: false, spikes: 2, innerRing: false, speedN: 50, farN: 6,
+            dir: { far: 2, traffic: 3, manta: 1, fish: 6, holo: false, sky: false, land: true } }
   };
   const GATE_STYLES = ['mercury', 'nova'];
   const DECOR = 1.72;   // decorative outer ring radius relative to the Good zone (~ 1 / 0.6, the size rings had before D-34)
@@ -48,6 +80,8 @@
   const AX = 28, AY = 14;   // AY: hill height (was 6.5; steeper so the road visibly climbs and drops) [TUNE]                                // world units, before the factors above
 
   const ss = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+  const lerp = (a, b, u) => a + (b - a) * u;
+  const fadeUV = (u, e) => ss(u / e) * ss((1 - u) / e);   // 0 at both ends of a 0..1 pass, 1 in the middle
   function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) || 1; }
   function rng(seed) { let s = seed % 2147483647 || 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
   function bToThree(v) { return new THREE.Vector3(v[0], v[2], -v[1]); }
@@ -148,7 +182,7 @@
       group,
       update(o) {
         const sc = STATE_COL[o.state];
-        ringMat.color.setHex(sc || 0x77ccff); spikeMat.color.setHex(sc || PENDING.nova); 
+        ringMat.color.setHex(sc || 0x77ccff); spikeMat.color.setHex(sc || PENDING.nova);
         sprMat.color.setHex(sc || PENDING.nova);
         ringMat.opacity = o.alpha * 0.9; spikeMat.opacity = o.alpha * 0.85; coreMat.opacity = o.alpha; sprMat.opacity = o.alpha * 0.55;
         const pulse = 1 + 0.12 * Math.sin(o.t * 9 + o.id * 1.7);
@@ -181,10 +215,10 @@
   const RES3D = {
     active: false, ready: false, profile: 'hd', portrait: false, gateStyle: 'mercury',
     scene: null, camera: null, renderer: null, ships: null, env: null, envMap: null, glow: null,
-    shipGroup: null, ghostGroup: null, roadGroup: null, cueGroup: null, silenceGroup: null,
-    _cache: {}, _loader: null, _silencePieces: {}, _silenceActive: null, _shipReady: false,
+    shipGroup: null, ghostGroup: null, roadGroup: null, cueGroup: null, silenceGroup: null, dirGroup: null,
+    _cache: {}, _loader: null, _dir: null, _shipReady: false,
     _gates: [], _pads: [], _pulses: [], _w: 1, _h: 1, _pr: 1,
-    _cm: null, _cv: null, _tmp: { x: 0, y: 0 }, _tmp2: { x: 0, y: 0 }, _base: { x: 0, y: 0 }, _slope: { x: 0, y: 0 },
+    _cm: null, _cv: null, _tmp: { x: 0, y: 0 }, _tmp2: { x: 0, y: 0 }, _base: { x: 0, y: 0 }, _slope: { x: 0, y: 0 }, _bd: { x: 0, y: 0 },
     _pa: 0, _pc: 0, _pn: 0, _prDropped: false,
 
     setProfile(p) { this.profile = (p === 'lite') ? 'lite' : 'hd'; },
@@ -215,7 +249,7 @@
       this.renderer.setPixelRatio(this._pr);
       this.scene = new THREE.Scene();
       this.scene.fog = new THREE.Fog(FOG_COL, 70, 190);
-      this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 700);
+      this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 900);
       this.scene.add(new THREE.HemisphereLight(0x8fb8ff, 0x100818, 0.9));
       const sun = new THREE.DirectionalLight(0xbfe0ff, 1.1); sun.position.set(-8, 14, 6); this.scene.add(sun);
 
@@ -224,10 +258,11 @@
       this.envMap = P.env ? makeEnv(this.renderer) : null;
 
       this.roadGroup = new THREE.Group(); this.shipGroup = new THREE.Group(); this.ghostGroup = new THREE.Group();
-      this.cueGroup = new THREE.Group(); this.silenceGroup = new THREE.Group();
-      [this.roadGroup, this.silenceGroup, this.cueGroup, this.shipGroup, this.ghostGroup].forEach(gr => this.scene.add(gr));
+      this.cueGroup = new THREE.Group(); this.silenceGroup = new THREE.Group(); this.dirGroup = new THREE.Group();
+      [this.roadGroup, this.silenceGroup, this.dirGroup, this.cueGroup, this.shipGroup, this.ghostGroup].forEach(gr => this.scene.add(gr));
+      this._dir = { tmpl: {}, load: {}, pool: {}, frame: 0, silT0: null, silBase: 0 };
 
-      this.env = await getJSON(ENV_MANIFEST).catch(e => { console.warn('env manifest failed (silence pieces will be skipped)', e); return { pieces: {} }; });
+      this.env = await getJSON(ENV_MANIFEST).catch(e => { console.warn('env manifest failed (scenery will be skipped)', e); return { pieces: {} }; });
       this.ships = await getJSON(SHIPS_MANIFEST);
       this._buildRoad(P);
       this._setCurve(null, 'normal');
@@ -248,7 +283,7 @@
     },
 
     /* ---------- D-23: road curve = pure function of song time ---------- */
-    setWorld(cm, tier) { this._cm = cm; this._tier = tier || 'normal'; this._setCurve(cm, this._tier); },
+    setWorld(cm, tier) { this._cm = cm; this._tier = tier || 'normal'; this._setCurve(cm, this._tier); if (this._dir) this._dirPrep(); },
     _setCurve(cm, tier) {
       const r = rng(hash((cm && cm.world) || 'rd')), pick = (a, b) => a + (b - a) * r();
       const k = (TIER_K[tier] || 1) * (this.portrait ? 0.6 : 1);
@@ -465,13 +500,167 @@
       this._updateSpeed(t);
     },
 
-    async _silencePiece(key) {
-      if (this._silencePieces[key]) return this._silencePieces[key];
-      const def = this.env.pieces[key]; if (!def) return null;
-      const scene = await this._load((def[PROFILES[this.profile].glb] || def.hd).glb);
-      const obj = scene ? this._clone(scene, false) : null;
-      if (obj) { obj.visible = false; this.silenceGroup.add(obj); this._silencePieces[key] = obj; }
-      return obj;
+    /* =====================================================================================================
+       SCENERY DIRECTOR (rd-v2). All motion is a function of song time t, never of frame time.
+       Pools: one clone per (category, piece, index) with its own materials (so opacity and fog are per instance).
+       Every pooled object touched this frame is shown; the rest are hidden at the end of _dirUpdate.
+       ===================================================================================================== */
+    _dirThemeFor() { const w = this._cm && this._cm.world; return THEMES[w] || THEMES['default']; },
+    _dirNeed(key) {
+      const D = this._dir; if (!D || D.tmpl[key] !== undefined || D.load[key]) return;
+      const def = this.env && this.env.pieces && this.env.pieces[key];
+      if (!def) { D.tmpl[key] = null; return; }
+      D.load[key] = true;
+      this._load((def[PROFILES[this.profile].glb] || def.hd).glb).then(s => { D.tmpl[key] = s || null; }).catch(() => { D.tmpl[key] = null; });
+    },
+    _dirPrep() {
+      const th = this._dirThemeFor(), keys = new Set(['gantry', 'skysign', 'manta', 'shoal_fish'].concat(TRAFFIC, th.far, th.land, th.holo, th.neon, SIL_KEYS));
+      keys.forEach(k => this._dirNeed(k));
+    },
+    /* returns the pooled instance, or null while its GLB is still loading / missing. fog=false for far pieces (the scene fog ends at 190 u) */
+    _dirGet(cat, key, i, fog) {
+      const D = this._dir, tm = D.tmpl[key];
+      if (!tm) { if (tm === undefined) this._dirNeed(key); return null; }
+      const id = cat + '/' + key, pool = D.pool[id] || (D.pool[id] = []);
+      while (pool.length <= i) {
+        const o = tm.clone(true);
+        o.traverse(n => {
+          if (!n.isMesh) return;
+          n.material = Array.isArray(n.material) ? n.material.map(m => m.clone()) : n.material.clone();
+          (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => { m.fog = !!fog; m.userData.base = m.opacity; m.userData.tr = m.transparent; });
+          n.frustumCulled = false;
+        });
+        o.visible = false; o.userData.a = 1; this.dirGroup.add(o); pool.push(o);
+      }
+      const o = pool[i]; o.userData.f = D.frame; o.visible = true; return o;
+    },
+    _dirAlpha(o, a) {
+      a = Math.max(0, Math.min(1, a));
+      if (Math.abs(o.userData.a - a) < 0.004) return;
+      o.userData.a = a;
+      o.traverse(n => {
+        if (!n.isMesh) return;
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => { m.opacity = (m.userData.base === undefined ? 1 : m.userData.base) * a; m.transparent = !!m.userData.tr || a < 0.999; });
+      });
+      if (a < 0.01) o.visible = false;
+    },
+    /* sideways drift so a far object follows the road's bend a little (parallax), at the depth z it sits at */
+    _bend(t, z, k) { const c = this._c(t + Math.max(0, -z) / Z_PER_S, this._tmp), b = this._base, o = this._bd; o.x = (c.x - b.x) * k; o.y = (c.y - b.y) * k; return o; },
+    /* put an object on the road at song time tau: lat = sideways from the road centre, lift = height over the road */
+    _place(o, tau, t, lat, lift, yawX) {
+      const c = this._c(tau, this._tmp), sl = this._dc(tau, this._slope), b = this._base;
+      o.position.set(c.x - b.x + lat, c.y - b.y + lift, -(tau - t) * Z_PER_S);
+      o.rotation.set(Math.atan2(sl.y, Z_PER_S) * 0.6, Math.atan2(-sl.x, Z_PER_S) + (yawX || 0), 0);
+    },
+    /* items on a regular grid of song time inside [t - T_BACK, t + win]: cb(k, tau) */
+    _dirSlots(t, interval, off, win, cb) {
+      const cm = this._cm; if (interval <= 0) return;
+      for (let k = Math.ceil((t - T_BACK - off) / interval); ; k++) {
+        const tau = off + k * interval; if (tau > t + win) break;
+        if (tau < cm.startMark - 4 || tau > cm.duration - 1) continue;
+        cb(k, tau);
+      }
+    },
+
+    _dirUpdate(t, run) {
+      const D = this._dir, cm = this._cm; if (!D || !cm || !this.env) return;
+      D.frame++;
+      const P = PROFILES[this.profile].dir, th = this._dirThemeFor(), W = ROAD_HALF_W;
+      const per = 60 / cm.bpm, bar = cm.beatsPerBar * per, m0 = cm.startMark;
+      const ph = (((t - cm.beatOffset) / per) % 1 + 1) % 1, pulse = Math.pow(1 - ph, 3);
+      const mod = (a, n) => ((a % n) + n) % n;
+      const sideOf = k => (Math.abs(k) & 1) ? 1 : -1;
+
+      /* --- overhead: gantries every 4 bars, floating signs in between (they pass above the camera and the ship) --- */
+      {
+        const I = (P.sky ? 4 : 8) * bar, win = ROAD_AHEAD, N = Math.ceil((T_BACK + win) / I) + 1;
+        this._dirSlots(t, I, m0 + 2 * bar, win, (k, tau) => {
+          const o = this._dirGet('ovh', 'gantry', mod(k, N), true); if (!o) return;
+          this._place(o, tau, t, 0, 0, 0);
+        });
+        if (P.sky) this._dirSlots(t, I, m0 + 4 * bar, win, (k, tau) => {
+          const o = this._dirGet('ovh', 'skysign', mod(k, N), true); if (!o) return;
+          this._place(o, tau, t, 0, 12.5 + Math.sin(t * 1.1 + k) * 0.6, 0); o.rotation.z = Math.sin(t * 0.9 + k) * 0.06; o.scale.setScalar(1.15);
+        });
+      }
+      /* --- side neon signs every 2 bars, alternating sides, turned toward the road --- */
+      {
+        const kinds = th.neon, L = kinds.length, I = 2 * bar, win = ROAD_AHEAD * 0.8, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
+        this._dirSlots(t, I, m0 + bar, win, (k, tau) => {
+          const kind = kinds[mod(k, L)], o = this._dirGet('neon', kind, mod(Math.floor(k / L), N), true); if (!o) return;
+          const side = sideOf(k); this._place(o, tau, t, side * (W + 5.5), 3.4, -side * 0.6);
+          const s = NEON_SCALE[kind] || 1.3; o.scale.set(s, s * (kind === 'neon_bars' ? 1 + 0.22 * pulse : 1), s);
+        });
+      }
+      /* --- holograms leaning over the road, flickering; the wave bars jump on the beat --- */
+      if (P.holo || th.holo.indexOf('holo_wave') >= 0) {
+        const kinds = P.holo ? th.holo : ['holo_wave'], L = kinds.length, I = (P.holo ? 6 : 12) * bar, win = ROAD_AHEAD * 0.9, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
+        this._dirSlots(t, I, m0 + 3 * bar, win, (k, tau) => {
+          const kind = kinds[mod(k, L)], o = this._dirGet('holo', kind, mod(Math.floor(k / L), N), true); if (!o) return;
+          const side = sideOf(k + 1); this._place(o, tau, t, side * (W + 9), -1.5, 0);
+          o.rotation.z = side * 0.28; o.scale.setScalar(2.4); if (kind === 'holo_wave') o.scale.y = 2.4 * (1 + 0.4 * pulse);
+          this._dirAlpha(o, 0.72 + 0.28 * Math.sin(t * 23 + k * 7) * Math.sin(t * 5.3 + k));
+        });
+      }
+      /* --- per-level landmarks (crystals / monolith) further out, big, slowly turning --- */
+      if (P.land) {
+        const kinds = th.land, L = kinds.length, I = 8 * bar, win = ROAD_AHEAD, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
+        this._dirSlots(t, I, m0 + 5 * bar, win, (k, tau) => {
+          const kind = kinds[mod(k, L)], o = this._dirGet('land', kind, mod(Math.floor(k / L), N), true); if (!o) return;
+          const side = sideOf(k); this._place(o, tau, t, side * (W + 28 + h01(k) * 14), -10, 0);
+          o.rotation.y += t * 0.05; o.scale.setScalar(1.6);
+        });
+      }
+      /* --- far parallax: giant pieces approach slowly from the horizon and fade out before they reach the lane --- */
+      for (let i = 0; i < P.far; i++) {
+        const rate = 8 + ((i * 3) % 4), span = 480, cyc = span / rate, off = i * cyc * 0.37, u = ((t + off) % cyc) / cyc, n = Math.floor((t + off) / cyc);
+        const key = th.far[mod(i + n, th.far.length)], spec = FARSPEC[key] || { x: 150, y: 0, s: 1 }, o = this._dirGet('far', key, i, false); if (!o) continue;
+        const side = ((n + i) & 1) ? 1 : -1, z = -650 + u * span, bd = this._bend(t, z, 0.4);
+        o.position.set(side * spec.x + bd.x, spec.y + bd.y, z); o.scale.setScalar(spec.s);
+        o.rotation.set(0, (spec.spin ? t * 0.03 : 0) - side * 0.25, 0);
+        this._dirAlpha(o, ss(u / 0.12) * (1 - ss((u - 0.7) / 0.3)));
+      }
+      /* --- far traffic crossing: small craft, convoys and drones sliding across the horizon --- */
+      for (let i = 0; i < P.traffic; i++) {
+        const key = TRAFFIC[i % 3], Pt = 15 + 3.5 * i, off = i * 5.3, u = ((t + off) % Pt) / Pt, n = Math.floor((t + off) / Pt);
+        const o = this._dirGet('trf', key, Math.floor(i / 3), false); if (!o) continue;
+        const dir = ((n + i) & 1) ? 1 : -1, z = -(230 + (i % 4) * 40), bd = this._bend(t, z, 0.3);
+        o.position.set((u * 2 - 1) * 300 * dir + bd.x, 14 + ((i * 13) % 34) + (key === 'traffic_drone' ? Math.sin(t * 2 + i) * 2 : 0) + bd.y, z);
+        o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, 0); o.scale.setScalar(TRAFFIC_SCALE[key]);
+        this._dirAlpha(o, fadeUV(u, 0.08));
+      }
+      /* --- creatures: manta gliding across the sky, and a shoal of light fish --- */
+      for (let j = 0; j < P.manta; j++) {
+        const Pm = 36 + 10 * j, off = j * 17, u = ((t + off) % Pm) / Pm, n = Math.floor((t + off) / Pm), o = this._dirGet('cre', 'manta', j, false); if (!o) continue;
+        const dir = ((n + j) & 1) ? 1 : -1, z = -(190 + j * 60), bd = this._bend(t, z, 0.3);
+        o.position.set((u * 2 - 1) * 220 * dir + bd.x, 48 + 12 * Math.sin(u * 6 + j) + bd.y, z);
+        o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, Math.sin(t * 1.7 + j) * 0.18); o.scale.setScalar(2.4);
+        this._dirAlpha(o, fadeUV(u, 0.1));
+      }
+      if (P.fish > 0) {
+        const Pf = 30, u = (t % Pf) / Pf, n = Math.floor(t / Pf), dir = (n & 1) ? 1 : -1, cx = (u * 2 - 1) * 180 * dir, cy = 24 + 6 * Math.sin(t * 0.5), z = -150, bd = this._bend(t, z, 0.3);
+        const head = dir > 0 ? -Math.PI / 2 : Math.PI / 2, a = fadeUV(u, 0.1);
+        for (let i = 0; i < P.fish; i++) {
+          const o = this._dirGet('cre', 'shoal_fish', i, false); if (!o) break;
+          const ang = i * 2.399, rr = 6 + (i % 4) * 3;
+          o.position.set(cx + Math.cos(ang) * rr + bd.x, cy + Math.sin(ang * 1.3) * 4 + Math.sin(t * 2 + i) * 1.2 + bd.y, z + ((i % 5) - 2) * 5);
+          o.rotation.set(0, head + Math.sin(t * 2.2 + i) * 0.25, 0); o.scale.setScalar(1.8); this._dirAlpha(o, a);
+        }
+      }
+      /* --- silences: the big set piece is no longer a still blob: it enters from the horizon and flies past to one side --- */
+      if (run && run.flying) {
+        if (D.silT0 === null) { D.silT0 = t; D.silBase++; }
+        const p = Math.max(0, (t - D.silT0) / SIL_D), idx = Math.floor(p), u = p - idx, sel = D.silBase + idx;
+        const key = SIL_KEYS[mod(sel, SIL_KEYS.length)], spec = SILSPEC[key], o = spec && this._dirGet('sil', key, 0, false);
+        if (o) {
+          const side = (sel & 1) ? 1 : -1, z = lerp(-360, 70, u), bd = this._bend(t, Math.min(z, -20), 0.4);
+          o.position.set(side * spec.x * (1 - 0.5 * ss(u)) + bd.x, spec.y + bd.y, z);
+          o.rotation.set(0, t * 0.1 + side * 0.4, 0); o.scale.setScalar(spec.s);
+          this._dirAlpha(o, fadeUV(u, 0.18) * spec.a);
+        }
+      } else D.silT0 = null;
+
+      for (const id in D.pool) for (const o of D.pool[id]) if (o.userData.f !== D.frame) o.visible = false;
     },
 
     /* ---------- pools ---------- */
@@ -512,6 +701,7 @@
       if (ctx.cm && ctx.cm !== this._cm) this.setWorld(ctx.cm, run.tier);
       this._c(t, this._base);
       this._updateRoad(t);
+      try { this._dirUpdate(t, run); } catch (e) { if (!this._dirErr) { this._dirErr = true; console.warn('scenery director failed (game continues without it)', e); } }
 
       if (this._shipReady) {
         this.shipGroup.visible = true;
@@ -539,20 +729,6 @@
       this.camera.position.set(this.shipGroup.position.x * 0.35 + (cp ? cp.yaw * 10 : 0), height, dist * (1 - 0.3 * (op || 0)));
       this.camera.rotation.z = -run.roll * 0.2 * cam + (cp ? cp.roll : 0);
       this.camera.lookAt(this.shipGroup.position.x * 0.2 + lx, 1.2 + ly, -18 * (1 - 0.4 * cam));
-
-      // silence set piece (W4 kit)
-      if (run.flying) {
-        const key = SIL_KEYS[run.fi % SIL_KEYS.length];
-        if (this._silenceActive !== key) {
-          Object.values(this._silencePieces).forEach(o => { o.visible = false; });
-          this._silenceActive = key;
-          this._silencePiece(key).then(o => { if (o && this._silenceActive === key) o.visible = true; });
-        }
-        const o = this._silencePieces[this._silenceActive];
-        if (o) { o.visible = true; o.position.set(10, 8, -70); o.rotation.y += (dt || 0) * 0.15; }
-      } else if (this._silenceActive) {
-        const o = this._silencePieces[this._silenceActive]; if (o) o.visible = false; this._silenceActive = null;
-      }
 
       // cues: z from song time (D-17: linear in time-to-arrival), x/y from the road curve at that time
       this._gates.forEach(g => { g.inUse = false; g.inst.group.visible = false; });
@@ -613,10 +789,14 @@
         }
       };
     },
-    debug() { return { profile: this.profile, gate: this.gateStyle, gates: this._gates.length, pads: this._pads.length, pr: this._pr, rows: this._rows }; }
+    debug() {
+      const D = this._dir, pools = {}; if (D) for (const id in D.pool) pools[id] = D.pool[id].length;
+      return { profile: this.profile, gate: this.gateStyle, gates: this._gates.length, pads: this._pads.length, pr: this._pr, rows: this._rows,
+        scenery: D ? { loaded: Object.keys(D.tmpl).filter(k => D.tmpl[k]).length, missing: Object.keys(D.tmpl).filter(k => D.tmpl[k] === null), pools, failed: !!this._dirErr } : null };
+    }
   };
   root.RES3D = RES3D;
   RES3D.supported = supported;
-  RES3D.PROFILES = PROFILES; RES3D.GATE_STYLES = GATE_STYLES;
+  RES3D.PROFILES = PROFILES; RES3D.GATE_STYLES = GATE_STYLES; RES3D.THEMES = THEMES;
   RES3D._internals = { hash, rng, Z_PER_S, T_BACK, T_AHEAD, LANE };
 })(typeof window !== 'undefined' ? window : globalThis);
