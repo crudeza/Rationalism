@@ -148,5 +148,17 @@
  "PBR_ENV_MOON_01_LITE": {
   "emissive": 0.0,
   "alpha": 1.0
+ },
+ "TWR_FACADE": {
+  "emissive": 4.0
+ },
+ "TWR_PLATE": {
+  "emissive": 5.0
+ },
+ "TWR_FACADE_LITE": {
+  "emissive": 4.0
+ },
+ "TWR_PLATE_LITE": {
+  "emissive": 5.0
  }
 }
