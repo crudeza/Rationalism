@@ -124,5 +124,29 @@
  },
  "PBR_POD_R_03_LITE": {
   "emissive": 6.0
+ },
+ "PBR_ENV_RINGED_PLANET_01": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "ENV_PLANET_RING": {
+  "emissive": 2.0,
+  "alpha": 0.8500000238418579
+ },
+ "PBR_ENV_RINGED_PLANET_01_LITE": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "PBR_ENV_MOON_01": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "ENV_GLOW_CYAN": {
+  "emissive": 3.0,
+  "alpha": 1.0
+ },
+ "PBR_ENV_MOON_01_LITE": {
+  "emissive": 0.0,
+  "alpha": 1.0
  }
 }
