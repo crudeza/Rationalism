@@ -135,6 +135,7 @@
     const mat = (env && P.env)
       ? new THREE.MeshStandardMaterial({ color: PENDING.mercury, metalness: 1, roughness: 0.1, envMap: env, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 })
       : new THREE.MeshPhongMaterial({ color: PENDING.mercury, specular: 0xffffff, shininess: 90, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 });
+    mat.userData.legacy = true;   // gates keep their own look: the cinematic PBR output transform skips them
     // radialSegments 4 = diamond-section tube, tubularSegments 6 = hexagonal frame: all facets, no curves
     const ring = new THREE.Mesh(Gates.mercRing, mat); group.add(ring);
     let inner = null;
@@ -256,6 +257,9 @@
       buildGateGeometries(P);
       this.glow = glowTexture();
       this.envMap = P.env ? makeEnv(this.renderer) : null;
+      /* cinematic finish (profiles/hd/cinematic.js): optional, isolated; any failure falls back to the plain render */
+      this._cine = null;
+      try { if (root.CINE3D && root.CINE3D.wanted(this.profile)) this._cine = root.CINE3D.create(this, P); } catch (e) { console.warn('cinematic finish failed to start, using plain render', e); this._cine = null; }
 
       this.roadGroup = new THREE.Group(); this.shipGroup = new THREE.Group(); this.ghostGroup = new THREE.Group();
       this.cueGroup = new THREE.Group(); this.silenceGroup = new THREE.Group(); this.dirGroup = new THREE.Group();
@@ -275,6 +279,7 @@
       this._w = w; this._h = h;
       this.renderer.setPixelRatio(this._pr);
       this.renderer.setSize(w, h, false);
+      if (this._cine) this._cine.resize(w, h, this._pr);
       // portrait phones: widen the vertical FOV so the horizontal one doesn't shrink (v3 fix), back off the camera in render()
       this.portrait = h > w;
       this.camera.fov = this.portrait ? 76 : 58;
@@ -326,7 +331,7 @@
     async _load(path) {
       if (!path) return null;
       if (this._cache[path]) return this._cache[path];
-      const p = new Promise((resolve, reject) => this._loader.load(path, g => resolve(g.scene), undefined, reject))
+      const p = new Promise((resolve, reject) => this._loader.load(path, g => { try { if (this._cine) this._cine.onGLB(g, path); } catch (e) { console.warn('cine onGLB', e); } resolve(g.scene); }, undefined, reject))
         .catch(e => { console.warn('GLB failed', path, e); return null; });
       this._cache[path] = p; return p;
     },
@@ -409,6 +414,7 @@
       const tn = Math.ceil((T_AHEAD + T_BACK) / this._towerStep) + 2;
       for (let i = 0; i < tn * 2; i++) { const m = new THREE.Mesh(tg, [side, side, cap, side, side, side]); m.visible = false; this.roadGroup.add(m); this._towers.push(m); }
       this._buildSpeed(P);
+      if (this._cine) { try { this._cine.attachRoad(); } catch (e) { console.warn('cine road', e); } }
     },
 
     /* background speed layer: streaks and far towers that move FASTER than the road, so the run feels like 300+ km/h.
@@ -752,7 +758,9 @@
           const mesh = this._pulse(q.state); mesh.position.set(rx, ry + HOVER_SHIP, z); mesh.rotation.set(pit, yaw, 0); mesh.material.opacity = alpha;
         }
       }
-      this.renderer.render(this.scene, this.camera);
+      if (this._cine) { try { this._cine.frame(ctx); } catch (e) { if (!this._cineErr) { this._cineErr = true; console.warn('cine frame failed', e); } } }
+      if (this._cine && this._cine.ok && !this._cineErr) { try { this._cine.render(); } catch (e) { this._cineErr = true; console.warn('cine render failed, plain render from now on', e); this.renderer.render(this.scene, this.camera); } }
+      else this.renderer.render(this.scene, this.camera);
     },
 
     /* ---------- energy wall adapter (profiles/hd/energywall.js) ----------
