@@ -14,7 +14,7 @@
   const qs = (typeof location !== 'undefined') ? location.search : '';
   const MODE = /[?&]cine=0\b/.test(qs) ? 0 : /[?&]cine=1\b/.test(qs) ? 2 : 1;
   const Q = (qs.match(/[?&]q=(low|med|high)\b/) || [])[1] || 'high';
-  const Z_PER_S = 150 / (2 * 1.6);        // must match render3d.js (road length / (2 * LOOK))
+  let Z_PER_S = 150 / (2 * 1.6);          // overwritten in create() from RES3D._internals (render3d.js owns the world scale)
   const TAU = Math.PI * 2;
   const wanted = profile => MODE === 2 || (MODE === 1 && profile === 'hd');
 
@@ -125,6 +125,8 @@
       res, ok: false, exposure: 1.0, emScale: 0.4, q: Q, towerKit: [], prox: null, kitH: [], mirSrc: null, mirN: -1,
       eng: { col: new T.Color(0.4, 0.9, 1.0), rear: 2.2, half: 0.7, y: 0.2, acc: 0 }
     };
+    if (res._internals && res._internals.Z_PER_S) Z_PER_S = res._internals.Z_PER_S;
+    const SK = (res._internals && res._internals.SHIP_K) || 1, SPD = (res._internals && res._internals.SPEED_K) || 1;
     installPBR(T, U);
 
     /* sky + IBL */
@@ -207,6 +209,7 @@
       Promise.all([1, 2, 3, 4].map(i => res._load('profiles/hd/env/tower_0' + i + '.glb').then(sc => sc, () => null))).then(list => {
         const kit = list.filter(Boolean); if (!kit.length) return;
         S.kitH = kit.map(sc => { const b = new T.Box3().setFromObject(sc); return b.max.y - b.min.y || 75; });
+        S.kitHW = kit.map(sc => { const b = new T.Box3().setFromObject(sc); return Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2 || 5; });
         S.towerKit = kit;
         const mkProx = (boxes) => boxes.map((m, k) => { const g = new T.Group(); g.add(kit[k % kit.length].clone(true)); g.visible = false; g.userData.v = k % kit.length; g.rotation.y = (k * 1.7) % TAU; res.roadGroup.add(g); return g; });
         S.farBoxes = (res._far || []).map(o => o.m); S.prox = { near: mkProx(res._towers || []), far: mkProx(S.farBoxes) };
@@ -214,13 +217,15 @@
     };
     S.syncTowers = function () {
       if (!S.prox) return;
-      const one = (boxes, prox, always) => { for (let k = 0; k < boxes.length; k++) {
+      /* bh = half width of the box proxy per unit of its x scale. The kit tower keeps its proportions (uniform scale), so its real
+         half width is kitHW * sc; push it sideways until its inner edge sits where the box's inner edge was (towers never reach the road). */
+      const one = (boxes, prox, always, bh) => { for (let k = 0; k < boxes.length; k++) {
         const m = boxes[k], p = prox[k]; if (!p) continue;
         if (!always && !m.visible) { p.visible = false; continue; }
-        const H = m.scale.y, sc = H / S.kitH[p.userData.v];
-        p.visible = true; p.position.set(m.position.x, m.position.y - H / 2, m.position.z); p.scale.setScalar(sc); m.visible = false;
+        const H = m.scale.y, sc = H / S.kitH[p.userData.v], ex = Math.max(0, S.kitHW[p.userData.v] * sc - bh * m.scale.x) * (m.userData.sd || 0);
+        p.visible = true; p.position.set(m.position.x + ex, m.position.y - H / 2, m.position.z); p.scale.setScalar(sc); m.visible = false;
       } };
-      one(res._towers || [], S.prox.near); one(S.farBoxes, S.prox.far, true);
+      one(res._towers || [], S.prox.near, false, 1.1); one(S.farBoxes, S.prox.far, true, 0.5);
     };
 
     /* ---- ship mirror (flipped copy seen through the semi-transparent road) ---- */
@@ -232,11 +237,11 @@
         while (S.mirShip.children.length) S.mirShip.remove(S.mirShip.children[0]);
         S.mirShip.add(rig.clone(true)); S.mirSrc = rig; S.mirN = rig.children.length;
         sg.updateMatrixWorld(true); const b = new T.Box3().setFromObject(rig);
-        S.eng.rear = Math.max(0.5, b.max.z - sg.position.z); S.eng.half = Math.max(0.2, (b.max.x - b.min.x) * 0.16); S.eng.y = (b.min.y + b.max.y) / 2 - sg.position.y;
+        S.eng.rear = Math.max(0.5 * SK, b.max.z - sg.position.z); S.eng.half = Math.max(0.2 * SK, (b.max.x - b.min.x) * 0.16); S.eng.y = (b.min.y + b.max.y) / 2 - sg.position.y;
         let best = 0; rig.traverse(n => { if (n.isMesh && n.material && n.material.emissiveIntensity > best && n.material.emissive && n.material.emissive.getHex() !== 0) { best = n.material.emissiveIntensity; S.eng.col.copy(n.material.emissive); } });
         if (S.eng.mat) S.eng.mat.uniforms.uCol.value.copy(S.eng.col);
       }
-      m.visible = sg.visible; S.mirShip.position.copy(sg.position); S.mirShip.rotation.copy(sg.rotation);
+      m.visible = sg.visible; S.mirShip.position.copy(sg.position); S.mirShip.rotation.copy(sg.rotation); S.mirShip.scale.copy(sg.scale);
     };
 
     /* ---- engine trail: additive soft points streaming back along the road ---- */
@@ -256,14 +261,14 @@
     S.engine = function (t, dt) {
       const e = S.eng, sg = res.shipGroup; if (!e.pts || !sg || !S.mirSrc) return;
       e.pts.visible = sg.visible;
-      e.acc += dt * 110;
+      const L = Math.min(0.3, 0.4 / SPD); e.acc += dt * (33 / L);
       while (e.acc >= 1) { e.acc -= 1;
         const i = e.i = (e.i + 1) % e.N, o = [-1, 0, 1][(Math.random() * 3) | 0];
         e.b[i * 3] = sg.position.x + o * e.half; e.b[i * 3 + 1] = sg.position.y + e.y; e.b[i * 3 + 2] = e.rear;
-        e.v[i * 2] = (Math.random() - 0.5) * 0.8; e.v[i * 2 + 1] = (Math.random() - 0.35) * 0.6; e.bt[i] = t; e.size[i] = 0.35 + Math.random() * 0.5;
+        e.v[i * 2] = (Math.random() - 0.5) * 0.8 * SK; e.v[i * 2 + 1] = (Math.random() - 0.35) * 0.6 * SK; e.bt[i] = t; e.size[i] = (0.35 + Math.random() * 0.5) * SK;
       }
       for (let i = 0; i < e.N; i++) {
-        const age = t - e.bt[i], L = 0.3;
+        const age = t - e.bt[i];
         if (age < 0 || age > L) { e.life[i] = 1; e.size[i] = 0; e.pos[i * 3 + 1] = -999; continue; }
         e.life[i] = age / L; e.pos[i * 3] = e.b[i * 3] + e.v[i * 2] * age; e.pos[i * 3 + 1] = e.b[i * 3 + 1] + e.v[i * 2 + 1] * age; e.pos[i * 3 + 2] = e.b[i * 3 + 2] + age * Z_PER_S * 0.82;
       }

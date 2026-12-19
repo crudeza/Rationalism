@@ -177,7 +177,7 @@ const clamp01 = x => Math.min(1, Math.max(0, x));
 function create(THREE, ad, opt) {
   opt = opt || {};
   const lite = opt.quality === 'lite';
-  const LOOK = ad.look || 2.0;
+  const LOOK = ad.look || 2.0, KS = ad.fxScale || 1, SS = ad.shipScale || 1;   // KS: world scale of splinters, SS: ship scale (scale pass)
   const V3 = THREE.Vector3;
   const colA = new THREE.Color(1.0, .36, .10), colB = new THREE.Color(1.0, .15, .62);
   const hot = new THREE.Color(1.0, .93, .82), cyan = new THREE.Color(.45, .82, 1.0);
@@ -286,7 +286,7 @@ function create(THREE, ad, opt) {
   sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
   sGeo.setAttribute('aVel', new THREE.BufferAttribute(sVel, 3));
   sGeo.setAttribute('aInfo', new THREE.BufferAttribute(sInf, 4));
-  const shU = { uNow: { value: 0 }, uPixel: { value: 600 }, uDrag: { value: 2.2 }, uGrav: { value: new V3(0, -9, 0) },
+  const shU = { uNow: { value: 0 }, uPixel: { value: 600 }, uDrag: { value: 2.2 }, uGrav: { value: new V3(0, -9 * KS, 0) },
     uScroll: { value: new V3() }, uColA: { value: colA }, uHot: { value: hot } };
   const shards = new THREE.Points(sGeo, new THREE.ShaderMaterial(Object.assign({ uniforms: shU, vertexShader: shardVert, fragmentShader: shardFrag }, addBlend)));
   shards.frustumCulled = false; shards.renderOrder = 22; group.add(shards);
@@ -294,11 +294,11 @@ function create(THREE, ad, opt) {
   function emitShards(n, o, r, u, f, power) {
     for (let i = 0; i < n; i++) {
       const k = sIdx; sIdx = (sIdx + 1) % MAXS;
-      const a = Math.random() * TAU, sp = (3 + Math.random() * 9) * (.6 + .6 * power), rad = Math.random() * 1.6;
+      const a = Math.random() * TAU, sp = (3 + Math.random() * 9) * (.6 + .6 * power) * KS, rad = Math.random() * 1.6 * KS;
       const cx = Math.cos(a), cy = Math.sin(a) * .8, cz = (Math.random() * .9 - .2) * .6;
       sPos[k * 3] = o.x + (r.x * cx + u.x * cy) * rad; sPos[k * 3 + 1] = o.y + (r.y * cx + u.y * cy) * rad; sPos[k * 3 + 2] = o.z + (r.z * cx + u.z * cy) * rad;
       sVel[k * 3] = (r.x * cx + u.x * cy - f.x * cz) * sp; sVel[k * 3 + 1] = (r.y * cx + u.y * cy - f.y * cz) * sp; sVel[k * 3 + 2] = (r.z * cx + u.z * cy - f.z * cz) * sp;
-      sInf[k * 4] = T; sInf[k * 4 + 1] = .55 + Math.random() * .6; sInf[k * 4 + 2] = (.25 + Math.random() * .5) * (lite ? 1.3 : 1); sInf[k * 4 + 3] = Math.random();
+      sInf[k * 4] = T; sInf[k * 4 + 1] = .55 + Math.random() * .6; sInf[k * 4 + 2] = (.25 + Math.random() * .5) * (lite ? 1.3 : 1) * KS; sInf[k * 4 + 3] = Math.random();
     }
     sGeo.attributes.position.needsUpdate = sGeo.attributes.aVel.needsUpdate = sGeo.attributes.aInfo.needsUpdate = true;
   }
@@ -310,11 +310,11 @@ function create(THREE, ad, opt) {
       const gx = (Math.random() + Math.random() + Math.random()) / 3, gy = Math.pow(Math.random(), 1.3);
       const u = Math.random() < .55 ? clamp01(hx + (gx - .5) * .9) : Math.random(), v = Math.random() < .5 ? clamp01(hy + (gy - .3) * .9) : gy;
       const lx = (u - .5) * W, ly = v * H, dx = u - hx, dy = (v - hy) * H / W, dl = Math.hypot(dx, dy) + .05;
-      const ox = dx / dl, oy = dy / dl, sp = (2 + Math.random() * 9) * (.6 + .6 * power) * (1.2 - Math.min(.7, dl));
-      const fw = (Math.random() * 6 - 1) * power;
+      const ox = dx / dl, oy = dy / dl, sp = (2 + Math.random() * 9) * (.6 + .6 * power) * (1.2 - Math.min(.7, dl)) * KS;
+      const fw = (Math.random() * 6 - 1) * power * KS;
       sPos[k * 3] = fr.p.x + fr.r.x * lx + fr.u.x * ly; sPos[k * 3 + 1] = fr.p.y + fr.r.y * lx + fr.u.y * ly; sPos[k * 3 + 2] = fr.p.z + fr.r.z * lx + fr.u.z * ly;
       sVel[k * 3] = fr.r.x * ox * sp + fr.f.x * fw; sVel[k * 3 + 1] = fr.r.y * ox * sp + fr.u.y * oy * sp + fr.f.y * fw + Math.random() * 2; sVel[k * 3 + 2] = fr.r.z * ox * sp + fr.u.z * oy * sp + fr.f.z * fw;
-      sInf[k * 4] = T; sInf[k * 4 + 1] = .6 + Math.random() * .9; sInf[k * 4 + 2] = (.14 + Math.random() * .4) * (lite ? 1.4 : 1); sInf[k * 4 + 3] = Math.random();
+      sInf[k * 4] = T; sInf[k * 4 + 1] = .6 + Math.random() * .9; sInf[k * 4 + 2] = (.14 + Math.random() * .4) * (lite ? 1.4 : 1) * KS; sInf[k * 4 + 3] = Math.random();
     }
     sGeo.attributes.position.needsUpdate = sGeo.attributes.aVel.needsUpdate = sGeo.attributes.aInfo.needsUpdate = true;
   }
@@ -323,15 +323,15 @@ function create(THREE, ad, opt) {
     for (let i = 0; i < n; i++) {
       const k = sIdx; sIdx = (sIdx + 1) % MAXS; const lx = (Math.random() - .5) * W, ly = Math.max(0, ru * H);
       sPos[k * 3] = fr.p.x + fr.r.x * lx + fr.u.x * ly; sPos[k * 3 + 1] = fr.p.y + fr.r.y * lx + fr.u.y * ly; sPos[k * 3 + 2] = fr.p.z + fr.r.z * lx + fr.u.z * ly;
-      sVel[k * 3] = (Math.random() - .5) * 1.5; sVel[k * 3 + 1] = 1.5 + Math.random() * 3; sVel[k * 3 + 2] = (Math.random() - .5) * 1.5;
-      sInf[k * 4] = T; sInf[k * 4 + 1] = .35 + Math.random() * .4; sInf[k * 4 + 2] = (.1 + Math.random() * .16) * (lite ? 1.4 : 1); sInf[k * 4 + 3] = Math.random();
+      sVel[k * 3] = (Math.random() - .5) * 1.5 * KS; sVel[k * 3 + 1] = (1.5 + Math.random() * 3) * KS; sVel[k * 3 + 2] = (Math.random() - .5) * 1.5 * KS;
+      sInf[k * 4] = T; sInf[k * 4 + 1] = .35 + Math.random() * .4; sInf[k * 4 + 2] = (.1 + Math.random() * .16) * (lite ? 1.4 : 1) * KS; sInf[k * 4 + 3] = Math.random();
     }
     sGeo.attributes.position.needsUpdate = sGeo.attributes.aVel.needsUpdate = sGeo.attributes.aInfo.needsUpdate = true;
   }
 
   /* ---- roll vortex ribbons (one per wing tip) ---- */
   const NR = lite ? 14 : 26, RLIFE = .42;
-  const trU = { uWidth: { value: .45 }, uCol: { value: cyan }, uHot: { value: hot }, uGlow: { value: 1 } };
+  const trU = { uWidth: { value: .45 * SS }, uCol: { value: cyan }, uHot: { value: hot }, uGlow: { value: 1 } };
   const trMat = new THREE.ShaderMaterial(Object.assign({ uniforms: trU, vertexShader: trailVert, fragmentShader: trailFrag, side: THREE.DoubleSide }, addBlend));
   function Ribbon() {
     this.hist = [];

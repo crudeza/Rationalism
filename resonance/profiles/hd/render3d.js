@@ -24,12 +24,34 @@
 (function (root) {
   const ENV_MANIFEST = 'env_manifest.json', SHIPS_MANIFEST = 'ships_manifest.json';
   const SLOTS = ['HULL', 'WING_L', 'WING_R', 'ENGINE', 'POD_L', 'POD_R', 'TRAIL', 'DECAL'];
-  const ROAD_HALF_W = 7.2, LANE = ROAD_HALF_W * 0.82;
+  /* ---- WORLD SCALE (scale pass, 2026-12-18). Every number below was tuned for the old world (road 14.4 wide, 46.9 u/s,
+     towers 15-25 high). The knobs below change the relationship ship : road : speed : environment. All can be tried live
+     from the address bar:  ?ship=0.6  ?road=1.6  ?speed=4  ?env=1   (1/1/1/1 = the old proportions, except env which is
+     already in the new absolute units). [TUNE] */
+  const QS = (typeof location !== 'undefined') ? location.search : '';
+  const qn = (k, d) => { const m = QS.match(new RegExp('[?&]' + k + '=([0-9.]+)')), v = m ? parseFloat(m[1]) : NaN; return v > 0 ? v : d; };
+  const SHIP_K = qn('ship', 0.6);    // ship size (1 = old). Smaller ship, same road: the ship stops dominating the screen
+  const ROAD_K = qn('road', 1.6);    // road / lane width and camera rig (1 = old)
+  const SPEED_K = qn('speed', 3);    // world units per second of song time (1 = old 46.875 u/s). Cues sit at z = -(dt) * Z_PER_S,
+                                     // so this also spreads rings and walls through a longer space
+  const ENV_K = qn('env', 1);        // size of the buildings / colossi (absolute units, see TW_* and FAR_* below)
+  const PS = ROAD_K * 2.2;           // scale of road-side scenery pieces (neon, holograms, landmarks)
+  const FK = 4 * ENV_K;              // scale of far scenery (traffic, creatures)
+  const FS = 6 * ENV_K;              // scale of far parallax pieces (planets, colossi)
+  const SILK = 5 * ENV_K;            // scale of silence set pieces
+  const GANTRY_S = ROAD_K * 2;
+  const ROAD_HALF_W = 7.2 * ROAD_K, LANE = ROAD_HALF_W * 0.82;
   const LOOK_Z = 150, DMAX = 1.6, LOOK = 2.0;           // must match the values used in index.html
-  const Z_PER_S = LOOK_Z / (LOOK * DMAX);               // world units per second of song time (46.875)
+  const Z_PER_S = LOOK_Z / (LOOK * DMAX) * SPEED_K;     // world units per second of song time (46.875 * SPEED_K)
   const ROAD_AHEAD = 9;   // seconds of road drawn ahead, so the track runs off to the horizon [TUNE]
-  const T_BACK = 0.5, T_AHEAD = LOOK * DMAX + 0.1;      // road is sampled over [t - T_BACK, t + T_AHEAD]
-  const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4;
+  const T_BACK = 0.3, T_AHEAD = LOOK * DMAX + 0.1;      // cues are drawn over [t - T_BACK, t + T_AHEAD]
+  const T_VIS = ROAD_AHEAD;                             // road furniture (dashes, beat lines, pylons, towers) is drawn this far ahead
+  const LONG = Math.max(1, SPEED_K * 0.7);              // road plates are longer than wide, so the grid does not strobe at speed
+  const FOG_NEAR = 60 * SPEED_K, FOG_FAR = 2200, CAM_FAR = 9000;
+  const HOVER_SHIP = 0.65 * SHIP_K, HOVER_GHOST = 0.4 * SHIP_K;
+  const PYL_W = 0.6 * ROAD_K, PYL_H = 9 * ROAD_K;
+  const TW_TOP0 = 90, TW_TOPR = 420, TW_BOT = 500, TW_GAP0 = 25, TW_GAPR = 70;   // near towers (m, before ENV_K)
+  const FAR_H0 = 700, FAR_HR = 1500, FAR_LAT0 = 220, FAR_LATR = 900, FAR_BOT = 400, FAR_R = 2700, FAR_Z0 = 2500;   // colossi
   const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5;
   const TWO_PI = Math.PI * 2;
   const FOG_COL = 0x0b0d12;
@@ -77,7 +99,7 @@
 
   /* Curve amplitude per difficulty and orientation (readability first: elite is dense, phones are narrow). */
   const TIER_K = { easy: 1, normal: 0.8, elite: 0.55 };
-  const AX = 28, AY = 14;   // AY: hill height (was 6.5; steeper so the road visibly climbs and drops) [TUNE]                                // world units, before the factors above
+  const AX = 28 * SPEED_K * 0.7, AY = 14 * SPEED_K * 0.7;   // AY: hill height (was 6.5; steeper so the road visibly climbs and drops) [TUNE]                                // world units, before the factors above
 
   const ss = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
   const lerp = (a, b, u) => a + (b - a) * u;
@@ -103,7 +125,7 @@
     const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
   }
   const h01 = k => { const x = Math.sin(k * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-  const TILE = 3.6;
+  const TILE = ROAD_HALF_W / 2;
   function glowTexture() {
     const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
     const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -158,6 +180,7 @@
         ring.rotation.z = o.t * 0.5 + o.id; if (inner) inner.rotation.z = -o.t * 0.9;
         good.rotation.z = ring.rotation.z; outer.rotation.z = -o.t * 0.25 + o.id;
         outerMat.color.setHex(col); haloMat.color.setHex(col); goodMat.color.setHex(col);
+        outer.scale.setScalar(o.bc || 1); halo.scale.setScalar(o.bc || 1);
         outerMat.opacity = 0.55 * o.alpha; haloMat.opacity = 0.09 * o.alpha; goodMat.opacity = (0.8 + 0.2 * Math.sin(o.t * 8 + o.id)) * o.alpha;
       }
     };
@@ -192,7 +215,7 @@
         spikes.scale.setScalar(pulse); spikes.rotation.z = o.t * 0.4 + o.id;
         core.scale.setScalar(0.9 + 0.2 * Math.sin(o.t * 11 + o.id));
         ring.rotation.z = Math.PI / 4 - o.t * 0.3; good.rotation.z = ring.rotation.z; outer.rotation.z = Math.PI / 4 + o.t * 0.2;
-        outerMat.color.setHex(sc || 0x77ccff); goodMat.color.setHex(sc ? sc : 0xffffff);
+        outerMat.color.setHex(sc || 0x77ccff); goodMat.color.setHex(sc ? sc : 0xffffff); outer.scale.setScalar(o.bc || 1);
         outerMat.opacity = o.alpha * 0.55; goodMat.opacity = o.alpha * (0.8 + 0.2 * Math.sin(o.t * 8 + o.id));
       }
     };
@@ -249,8 +272,8 @@
       this._pr = Math.min(P.pr, window.devicePixelRatio || 1);
       this.renderer.setPixelRatio(this._pr);
       this.scene = new THREE.Scene();
-      this.scene.fog = new THREE.Fog(FOG_COL, 70, 190);
-      this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 900);
+      this.scene.fog = new THREE.Fog(FOG_COL, FOG_NEAR, FOG_FAR);
+      this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.4, CAM_FAR);
       this.scene.add(new THREE.HemisphereLight(0x8fb8ff, 0x100818, 0.9));
       const sun = new THREE.DirectionalLight(0xbfe0ff, 1.1); sun.position.set(-8, 14, 6); this.scene.add(sun);
 
@@ -386,8 +409,8 @@
            a slow pulse travelling forward. uv is in tile units anchored to song time, so the grid scrolls exactly with the road. */
         fragmentShader: 'varying vec2 vUv; varying float vD; uniform float uT; uniform vec3 uCol;' +
           'void main(){ vec2 g=vec2(vUv.x*2.,vUv.y*2.); vec2 e=abs(fract(g-.5)-.5);' +
-          ' float w=.035+vD*.0014; float line=1.-smoothstep(0.,w,min(e.x,e.y));' +
-          ' float lf=1.-smoothstep(60.,200.,vD); float ff=1.-smoothstep(220.,520.,vD);' +
+          ' float w=.035+vD*.0014*' + (3.6 / TILE).toFixed(4) + '; float line=1.-smoothstep(0.,w,min(e.x,e.y));' +
+          ' float lf=1.-smoothstep(' + (60 * SPEED_K).toFixed(1) + ',' + (200 * SPEED_K).toFixed(1) + ',vD); float ff=1.-smoothstep(' + (220 * SPEED_K).toFixed(1) + ',' + (520 * SPEED_K).toFixed(1) + ',vD);' +
           ' float ex=min(vUv.x,2.-vUv.x); float edge=exp(-ex*10.);' +
           ' float pulse=.5+.5*sin(g.y*.7-uT*3.);' +
           ' float a=(.03+.03*pulse)*ff+line*lf*(.26+.2*pulse)+edge*.5*(.35+.65*ff);' +
@@ -396,22 +419,22 @@
       this._ribbon.frustumCulled = false; this.roadGroup.add(this._ribbon);
       const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.55, fog: false });
       this._edgeL = mkLine(N, edge(0x77ccff), false); this._edgeR = mkLine(N, edge(0xff77aa), false);
-      this._dashPeriod = 0.3; this._dashMax = 24;
+      this._dashPeriod = 0.3; this._dashMax = 64;
       this._dash = mkLine(this._dashMax * 2, new THREE.LineBasicMaterial({ color: 0x5a6688, transparent: true, opacity: 0.55 }), true);
-      this._beatMax = 20;
+      this._beatMax = 48;
       this._beat = mkLine(this._beatMax * 2, new THREE.LineBasicMaterial({ color: 0x2e3a5a, transparent: true, opacity: 0.8 }), true);
       this._bar = mkLine(this._beatMax * 2, new THREE.LineBasicMaterial({ color: 0x9fb4e8, transparent: true, opacity: 0.9 }), true);
       // pylons on both shoulders, anchored to song time so they stream past in sync with the music
       this._pylons = [];
-      const pg = new THREE.BoxGeometry(0.28, 1.9, 0.28);
+      const pg = new THREE.BoxGeometry(PYL_W, PYL_H, PYL_W);
       const pm = [new THREE.MeshBasicMaterial({ color: 0x77ccff, transparent: true, opacity: 0.7 }), new THREE.MeshBasicMaterial({ color: 0xff77aa, transparent: true, opacity: 0.7 })];
-      const per = Math.ceil((T_AHEAD + T_BACK) / P.pylonStep) + 2;
+      const per = Math.ceil((T_VIS + T_BACK) / P.pylonStep) + 2;
       for (let i = 0; i < per; i++) for (let s = 0; s < 2; s++) { const m = new THREE.Mesh(pg, pm[s]); m.visible = false; this.roadGroup.add(m); this._pylons.push({ m, side: s ? 1 : -1 }); }
       this._pylonStep = P.pylonStep;
       // dark towers of uneven height on both shoulders, light caps (Skydreams look), anchored to song time
-      this._towerStep = P.pylonStep * 2; this._towers = [];
+      this._towerStep = P.pylonStep * 4.4; this._towers = [];
       const tg = new THREE.BoxGeometry(2.2, 1, 2.2), side = new THREE.MeshBasicMaterial({ color: 0x10183a }), cap = new THREE.MeshBasicMaterial({ color: 0x8f9bff });
-      const tn = Math.ceil((T_AHEAD + T_BACK) / this._towerStep) + 2;
+      const tn = Math.ceil((T_VIS + T_BACK) / this._towerStep) + 2;
       for (let i = 0; i < tn * 2; i++) { const m = new THREE.Mesh(tg, [side, side, cap, side, side, side]); m.visible = false; this.roadGroup.add(m); this._towers.push(m); }
       this._buildSpeed(P);
       if (this._cine) { try { this._cine.attachRoad(); } catch (e) { console.warn('cine road', e); } }
@@ -420,32 +443,39 @@
     /* background speed layer: streaks and far towers that move FASTER than the road, so the run feels like 300+ km/h.
        Driven by song time (never frame time), faint lean into the road's bend so it does not float apart. */
     _buildSpeed(P) {
-      const n = this._sN = P.speedN, f = this._fN = P.farN, r = rng(1234567);
+      const n = this._sN = Math.round(P.speedN * 2.2), f = this._fN = P.farN, r = rng(1234567), SK = SPEED_K;
       this._sp = { bx: new Float32Array(n), by: new Float32Array(n), ph: new Float32Array(n), m: new Float32Array(n), L: new Float32Array(n), c: new Float32Array(n) };
-      for (let i = 0; i < n; i++) { const s = r() < 0.5 ? -1 : 1; this._sp.bx[i] = s * (ROAD_HALF_W + 4 + r() * 70); this._sp.by[i] = -4 + r() * 38; this._sp.ph[i] = r() * 260; this._sp.m[i] = 1.7 + r() * 1.3; this._sp.L[i] = 8 + r() * 30; this._sp.c[i] = r() < 0.5 ? 0 : 1; }
+      for (let i = 0; i < n; i++) {
+        const s = r() < 0.5 ? -1 : 1;
+        this._sp.bx[i] = s * (ROAD_HALF_W + (4 + r() * 90) * ROAD_K); this._sp.by[i] = (-4 + r() * 46) * ROAD_K;
+        this._sp.ph[i] = r() * 260 * SK; this._sp.m[i] = 1.7 + r() * 1.3; this._sp.L[i] = (8 + r() * 30) * SK * 0.7; this._sp.c[i] = r() < 0.5 ? 0 : 1;
+      }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
       this._streaks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       this._streaks.frustumCulled = false; this.roadGroup.add(this._streaks);
+      /* far colossi: huge dark megastructures rising from an abyss, drifting past at a little over road speed (parallax) */
       const side = new THREE.MeshBasicMaterial({ color: 0x0a1226 }), cap = new THREE.MeshBasicMaterial({ color: 0x3a4a9a }), bg = new THREE.BoxGeometry(1, 1, 1);
       this._far = [];
-      for (let i = 0; i < f; i++) { const m = new THREE.Mesh(bg, [side, side, cap, side, side, side]), s = i % 2 ? 1 : -1;
-        const w = 6 + r() * 10, h = 40 + r() * 70; m.scale.set(w, h, w); this.roadGroup.add(m);
-        this._far.push({ m, bx: s * (45 + r() * 70), h, ph: r() * 260, k: 1.8 + r() * 0.4 }); }
+      for (let i = 0; i < f; i++) {
+        const m = new THREE.Mesh(bg, [side, side, cap, side, side, side]), s = i % 2 ? 1 : -1;
+        const h = (FAR_H0 + r() * FAR_HR) * ENV_K, w = h * 0.22; m.scale.set(w, h, w); m.userData.sd = s; this.roadGroup.add(m);
+        this._far.push({ m, bx: s * (ROAD_HALF_W + (FAR_LAT0 + r() * FAR_LATR) * ENV_K + w / 2), h, ph: r() * FAR_R, k: 1.0 + r() * 0.12 });
+      }
     },
     _updateSpeed(t) {
-      const sp = this._sp, n = this._sN, R = 260, Z = Z_PER_S, c = this._tmp, b = this._base;
+      const sp = this._sp, n = this._sN, SK = SPEED_K, R = 260 * SK, Z = Z_PER_S, c = this._tmp, b = this._base;
       const pa = this._streaks.geometry.attributes.position.array, ca = this._streaks.geometry.attributes.color.array;
       for (let i = 0; i < n; i++) {
-        const q = sp.m[i], z = -240 + (((sp.ph[i] + t * Z * q) % R) + R) % R, len = sp.L[i] * q;
+        const q = sp.m[i], z = -240 * SK + (((sp.ph[i] + t * Z * q) % R) + R) % R, len = sp.L[i] * q;
         this._c(t + Math.max(0, -z) / Z, c); const ox = (c.x - b.x) * 0.6, oy = (c.y - b.y) * 0.6;
-        const x = sp.bx[i] + ox, y = sp.by[i] + oy, f = Math.min(1, (240 + z) / 50) * Math.min(1, (20 - z) / 25), k = f * 0.8, j = i * 6;
+        const x = sp.bx[i] + ox, y = sp.by[i] + oy, f = Math.min(1, (240 * SK + z) / (50 * SK)) * Math.max(0, Math.min(1, (24 * ROAD_K - z) / (25 * SK))), k = f * 0.8, j = i * 6;
         pa[j] = x; pa[j + 1] = y; pa[j + 2] = z; pa[j + 3] = x; pa[j + 4] = y; pa[j + 5] = z - len;
         ca[j] = sp.c[i] ? 0.45 * k : 0.9 * k; ca[j + 1] = sp.c[i] ? 0.8 * k : 0.45 * k; ca[j + 2] = sp.c[i] ? 1.0 * k : 0.8 * k; ca[j + 3] = ca[j + 4] = ca[j + 5] = 0;
       }
       this._streaks.geometry.attributes.position.needsUpdate = true; this._streaks.geometry.attributes.color.needsUpdate = true;
       for (const o of this._far) {
-        const z = -240 + (((o.ph + t * Z * o.k) % R) + R) % R; this._c(t + Math.max(0, -z) / Z, c);
-        o.m.position.set(o.bx + (c.x - b.x) * 0.5, (c.y - b.y) * 0.5 - 30 + o.h / 2, z);
+        const z = -FAR_Z0 + (((o.ph + t * Z * o.k) % FAR_R) + FAR_R) % FAR_R; this._c(t + Math.max(0, -z) / Z, c);
+        o.m.position.set(o.bx + (c.x - b.x) * 0.5, (c.y - b.y) * 0.5 - FAR_BOT * ENV_K + o.h / 2, z);
       }
     },
 
@@ -459,13 +489,13 @@
         el[3 * i] = rx - W; el[3 * i + 1] = ry + 0.02; el[3 * i + 2] = z; er[3 * i] = rx + W; er[3 * i + 1] = ry + 0.02; er[3 * i + 2] = z;
       }
       const ua = this._ribbon.geometry.attributes.uv.array;
-      for (let i = 0; i < N; i++) { const tau = t - T_BACK + i * span / (N - 1), v = tau * Z_PER_S / (TILE * 2); ua[4 * i] = 0; ua[4 * i + 1] = v; ua[4 * i + 2] = W / TILE; ua[4 * i + 3] = v; }
+      for (let i = 0; i < N; i++) { const tau = t - T_BACK + i * span / (N - 1), v = tau * Z_PER_S / (TILE * 2 * LONG); ua[4 * i] = 0; ua[4 * i + 1] = v; ua[4 * i + 2] = W / TILE; ua[4 * i + 3] = v; }
       this._ribbon.geometry.attributes.uv.needsUpdate = true; this._ribbon.material.uniforms.uT.value = t;
       this._ribbon.geometry.attributes.position.needsUpdate = true; this._edgeL.geometry.attributes.position.needsUpdate = true; this._edgeR.geometry.attributes.position.needsUpdate = true;
 
       // centre dashes, anchored to absolute time
       const P = this._dashPeriod, dp = this._dash.geometry.attributes.position.array; let n = 0;
-      for (let k = Math.ceil((t - T_BACK) / P); k * P < t + T_AHEAD && n < this._dashMax; k++, n++) {
+      for (let k = Math.ceil((t - T_BACK) / P); k * P < t + T_VIS && n < this._dashMax; k++, n++) {
         const t0 = k * P, t1 = t0 + P * 0.45;
         this._c(t0, c); dp[6 * n] = c.x - b.x; dp[6 * n + 1] = c.y - b.y + 0.02; dp[6 * n + 2] = -(t0 - t) * Z_PER_S;
         this._c(t1, c); dp[6 * n + 3] = c.x - b.x; dp[6 * n + 4] = c.y - b.y + 0.02; dp[6 * n + 5] = -(t1 - t) * Z_PER_S;
@@ -478,7 +508,7 @@
       if (cm) {
         const per = 60 / cm.bpm;
         for (let k = Math.ceil((t - T_BACK - cm.beatOffset) / per); ; k++) {
-          const tb = cm.beatOffset + k * per; if (tb > t + T_AHEAD || nb >= this._beatMax || nr >= this._beatMax) break;
+          const tb = cm.beatOffset + k * per; if (tb > t + T_VIS || nb >= this._beatMax || nr >= this._beatMax) break;
           const mb = ((((tb - cm.startMark) / per) % cm.beatsPerBar) + cm.beatsPerBar) % cm.beatsPerBar, isBar = mb < 0.02 || mb > cm.beatsPerBar - 0.02;
           this._c(tb, c); const rx = c.x - b.x, ry = c.y - b.y + 0.03, z = -(tb - t) * Z_PER_S, arr = isBar ? rpb : bp, j = isBar ? nr++ : nb++;
           arr[6 * j] = rx - W; arr[6 * j + 1] = ry; arr[6 * j + 2] = z; arr[6 * j + 3] = rx + W; arr[6 * j + 4] = ry; arr[6 * j + 5] = z;
@@ -489,17 +519,18 @@
 
       // pylons
       const st = this._pylonStep; let pi = 0;
-      for (let k = Math.ceil((t - T_BACK) / st); k * st < t + T_AHEAD; k++) {
+      for (let k = Math.ceil((t - T_BACK) / st); k * st < t + T_VIS; k++) {
         const tau = k * st; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
-        for (let s = 0; s < 2 && pi < this._pylons.length; s++, pi++) { const p = this._pylons[pi]; p.m.visible = true; p.m.position.set(rx + p.side * (W + 0.9), ry + 0.95, z); }
+        for (let s = 0; s < 2 && pi < this._pylons.length; s++, pi++) { const p = this._pylons[pi]; p.m.visible = true; p.m.position.set(rx + p.side * (W + 1.5 * ROAD_K), ry + PYL_H / 2, z); }
       }
       for (; pi < this._pylons.length; pi++) this._pylons[pi].m.visible = false;
       const ts = this._towerStep; let ti = 0;
-      for (let k = Math.ceil((t - T_BACK) / ts); k * ts < t + T_AHEAD; k++) {
+      for (let k = Math.ceil((t - T_BACK) / ts); k * ts < t + T_VIS; k++) {
         const tau = k * ts; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
         for (let s = 0; s < 2 && ti < this._towers.length; s++, ti++) {
-          const m = this._towers[ti], top = 1.5 + h01(k * 2 + s) * 10, bot = 14, H = top + bot, sd = s ? 1 : -1;
-          m.visible = true; m.scale.set(1, H, 1); m.position.set(rx + sd * (W + 2.6 + h01(k * 3 + s + 7) * 3), ry - bot + H / 2, z);
+          const m = this._towers[ti], top = (TW_TOP0 + h01(k * 2 + s) * TW_TOPR) * ENV_K, bot = TW_BOT * ENV_K, H = top + bot, sd = s ? 1 : -1, bw = H * 0.2 / 2.2;
+          m.visible = true; m.userData.sd = sd; m.scale.set(bw, H, bw);
+          m.position.set(rx + sd * (W + (TW_GAP0 + h01(k * 3 + s + 7) * TW_GAPR) * ENV_K + 1.1 * bw), ry - bot + H / 2, z);
         }
       }
       for (; ti < this._towers.length; ti++) this._towers[ti].visible = false;
@@ -579,50 +610,50 @@
 
       /* --- overhead: gantries every 4 bars, floating signs in between (they pass above the camera and the ship) --- */
       {
-        const I = (P.sky ? 4 : 8) * bar, win = ROAD_AHEAD, N = Math.ceil((T_BACK + win) / I) + 1;
+        const I = (P.sky ? 2 : 4) * bar, win = ROAD_AHEAD, N = Math.ceil((T_BACK + win) / I) + 1;
         this._dirSlots(t, I, m0 + 2 * bar, win, (k, tau) => {
           const o = this._dirGet('ovh', 'gantry', mod(k, N), true); if (!o) return;
-          this._place(o, tau, t, 0, 0, 0);
+          this._place(o, tau, t, 0, 0, 0); o.scale.setScalar(GANTRY_S);
         });
         if (P.sky) this._dirSlots(t, I, m0 + 4 * bar, win, (k, tau) => {
           const o = this._dirGet('ovh', 'skysign', mod(k, N), true); if (!o) return;
-          this._place(o, tau, t, 0, 12.5 + Math.sin(t * 1.1 + k) * 0.6, 0); o.rotation.z = Math.sin(t * 0.9 + k) * 0.06; o.scale.setScalar(1.15);
+          this._place(o, tau, t, 0, (12.5 + Math.sin(t * 1.1 + k) * 0.6) * GANTRY_S, 0); o.rotation.z = Math.sin(t * 0.9 + k) * 0.06; o.scale.setScalar(1.15 * GANTRY_S);
         });
       }
       /* --- side neon signs every 2 bars, alternating sides, turned toward the road --- */
       {
-        const kinds = th.neon, L = kinds.length, I = 2 * bar, win = ROAD_AHEAD * 0.8, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
+        const kinds = th.neon, L = kinds.length, I = bar, win = ROAD_AHEAD * 0.8, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
         this._dirSlots(t, I, m0 + bar, win, (k, tau) => {
           const kind = kinds[mod(k, L)], o = this._dirGet('neon', kind, mod(Math.floor(k / L), N), true); if (!o) return;
-          const side = sideOf(k); this._place(o, tau, t, side * (W + 5.5), 3.4, -side * 0.6);
-          const s = NEON_SCALE[kind] || 1.3; o.scale.set(s, s * (kind === 'neon_bars' ? 1 + 0.22 * pulse : 1), s);
+          const side = sideOf(k); this._place(o, tau, t, side * (W + 5.5 * PS), 3.4 * PS, -side * 0.6);
+          const s = (NEON_SCALE[kind] || 1.3) * PS; o.scale.set(s, s * (kind === 'neon_bars' ? 1 + 0.22 * pulse : 1), s);
         });
       }
       /* --- holograms leaning over the road, flickering; the wave bars jump on the beat --- */
       if (P.holo || th.holo.indexOf('holo_wave') >= 0) {
-        const kinds = P.holo ? th.holo : ['holo_wave'], L = kinds.length, I = (P.holo ? 6 : 12) * bar, win = ROAD_AHEAD * 0.9, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
+        const kinds = P.holo ? th.holo : ['holo_wave'], L = kinds.length, I = (P.holo ? 3 : 6) * bar, win = ROAD_AHEAD * 0.9, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
         this._dirSlots(t, I, m0 + 3 * bar, win, (k, tau) => {
           const kind = kinds[mod(k, L)], o = this._dirGet('holo', kind, mod(Math.floor(k / L), N), true); if (!o) return;
-          const side = sideOf(k + 1); this._place(o, tau, t, side * (W + 9), -1.5, 0);
-          o.rotation.z = side * 0.28; o.scale.setScalar(2.4); if (kind === 'holo_wave') o.scale.y = 2.4 * (1 + 0.4 * pulse);
+          const side = sideOf(k + 1); this._place(o, tau, t, side * (W + 9 * PS), -1.5 * PS, 0);
+          o.rotation.z = side * 0.28; o.scale.setScalar(2.4 * PS); if (kind === 'holo_wave') o.scale.y = 2.4 * PS * (1 + 0.4 * pulse);
           this._dirAlpha(o, 0.72 + 0.28 * Math.sin(t * 23 + k * 7) * Math.sin(t * 5.3 + k));
         });
       }
       /* --- per-level landmarks (crystals / monolith) further out, big, slowly turning --- */
       if (P.land) {
-        const kinds = th.land, L = kinds.length, I = 8 * bar, win = ROAD_AHEAD, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
+        const kinds = th.land, L = kinds.length, I = 4 * bar, win = ROAD_AHEAD, N = Math.ceil((T_BACK + win) / (I * L)) + 1;
         this._dirSlots(t, I, m0 + 5 * bar, win, (k, tau) => {
           const kind = kinds[mod(k, L)], o = this._dirGet('land', kind, mod(Math.floor(k / L), N), true); if (!o) return;
-          const side = sideOf(k); this._place(o, tau, t, side * (W + 28 + h01(k) * 14), -10, 0);
-          o.rotation.y += t * 0.05; o.scale.setScalar(1.6);
+          const side = sideOf(k); this._place(o, tau, t, side * (W + (28 + h01(k) * 14) * PS), -10 * PS, 0);
+          o.rotation.y += t * 0.05; o.scale.setScalar(1.6 * PS);
         });
       }
       /* --- far parallax: giant pieces approach slowly from the horizon and fade out before they reach the lane --- */
       for (let i = 0; i < P.far; i++) {
-        const rate = 8 + ((i * 3) % 4), span = 480, cyc = span / rate, off = i * cyc * 0.37, u = ((t + off) % cyc) / cyc, n = Math.floor((t + off) / cyc);
+        const rate = (8 + ((i * 3) % 4)) * SPEED_K * 1.5, span = 2000, cyc = span / rate, off = i * cyc * 0.37, u = ((t + off) % cyc) / cyc, n = Math.floor((t + off) / cyc);
         const key = th.far[mod(i + n, th.far.length)], spec = FARSPEC[key] || { x: 150, y: 0, s: 1 }, o = this._dirGet('far', key, i, false); if (!o) continue;
-        const side = ((n + i) & 1) ? 1 : -1, z = -650 + u * span, bd = this._bend(t, z, 0.4);
-        o.position.set(side * spec.x + bd.x, spec.y + bd.y, z); o.scale.setScalar(spec.s);
+        const side = ((n + i) & 1) ? 1 : -1, z = -2600 + u * span, bd = this._bend(t, z, 0.4);
+        o.position.set(side * spec.x * FS + bd.x, spec.y * FS + bd.y, z); o.scale.setScalar(spec.s * FS);
         o.rotation.set(0, (spec.spin ? t * 0.03 : 0) - side * 0.25, 0);
         this._dirAlpha(o, ss(u / 0.12) * (1 - ss((u - 0.7) / 0.3)));
       }
@@ -630,27 +661,27 @@
       for (let i = 0; i < P.traffic; i++) {
         const key = TRAFFIC[i % 3], Pt = 15 + 3.5 * i, off = i * 5.3, u = ((t + off) % Pt) / Pt, n = Math.floor((t + off) / Pt);
         const o = this._dirGet('trf', key, Math.floor(i / 3), false); if (!o) continue;
-        const dir = ((n + i) & 1) ? 1 : -1, z = -(230 + (i % 4) * 40), bd = this._bend(t, z, 0.3);
-        o.position.set((u * 2 - 1) * 300 * dir + bd.x, 14 + ((i * 13) % 34) + (key === 'traffic_drone' ? Math.sin(t * 2 + i) * 2 : 0) + bd.y, z);
-        o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, 0); o.scale.setScalar(TRAFFIC_SCALE[key]);
+        const dir = ((n + i) & 1) ? 1 : -1, z = -(230 + (i % 4) * 40) * FK, bd = this._bend(t, z, 0.3);
+        o.position.set((u * 2 - 1) * 300 * FK * dir + bd.x, (14 + ((i * 13) % 34) + (key === 'traffic_drone' ? Math.sin(t * 2 + i) * 2 : 0)) * FK + bd.y, z);
+        o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, 0); o.scale.setScalar(TRAFFIC_SCALE[key] * FK);
         this._dirAlpha(o, fadeUV(u, 0.08));
       }
       /* --- creatures: manta gliding across the sky, and a shoal of light fish --- */
       for (let j = 0; j < P.manta; j++) {
         const Pm = 36 + 10 * j, off = j * 17, u = ((t + off) % Pm) / Pm, n = Math.floor((t + off) / Pm), o = this._dirGet('cre', 'manta', j, false); if (!o) continue;
-        const dir = ((n + j) & 1) ? 1 : -1, z = -(190 + j * 60), bd = this._bend(t, z, 0.3);
-        o.position.set((u * 2 - 1) * 220 * dir + bd.x, 48 + 12 * Math.sin(u * 6 + j) + bd.y, z);
-        o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, Math.sin(t * 1.7 + j) * 0.18); o.scale.setScalar(2.4);
+        const dir = ((n + j) & 1) ? 1 : -1, z = -(190 + j * 60) * FK, bd = this._bend(t, z, 0.3);
+        o.position.set((u * 2 - 1) * 220 * FK * dir + bd.x, (48 + 12 * Math.sin(u * 6 + j)) * FK + bd.y, z);
+        o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, Math.sin(t * 1.7 + j) * 0.18); o.scale.setScalar(2.4 * FK);
         this._dirAlpha(o, fadeUV(u, 0.1));
       }
       if (P.fish > 0) {
-        const Pf = 30, u = (t % Pf) / Pf, n = Math.floor(t / Pf), dir = (n & 1) ? 1 : -1, cx = (u * 2 - 1) * 180 * dir, cy = 24 + 6 * Math.sin(t * 0.5), z = -150, bd = this._bend(t, z, 0.3);
+        const Pf = 30, u = (t % Pf) / Pf, n = Math.floor(t / Pf), dir = (n & 1) ? 1 : -1, cx = (u * 2 - 1) * 180 * FK * dir, cy = (24 + 6 * Math.sin(t * 0.5)) * FK, z = -150 * FK, bd = this._bend(t, z, 0.3);
         const head = dir > 0 ? -Math.PI / 2 : Math.PI / 2, a = fadeUV(u, 0.1);
         for (let i = 0; i < P.fish; i++) {
           const o = this._dirGet('cre', 'shoal_fish', i, false); if (!o) break;
-          const ang = i * 2.399, rr = 6 + (i % 4) * 3;
-          o.position.set(cx + Math.cos(ang) * rr + bd.x, cy + Math.sin(ang * 1.3) * 4 + Math.sin(t * 2 + i) * 1.2 + bd.y, z + ((i % 5) - 2) * 5);
-          o.rotation.set(0, head + Math.sin(t * 2.2 + i) * 0.25, 0); o.scale.setScalar(1.8); this._dirAlpha(o, a);
+          const ang = i * 2.399, rr = (6 + (i % 4) * 3) * FK;
+          o.position.set(cx + Math.cos(ang) * rr + bd.x, cy + Math.sin(ang * 1.3) * 4 * FK + Math.sin(t * 2 + i) * 1.2 * FK + bd.y, z + ((i % 5) - 2) * 5 * FK);
+          o.rotation.set(0, head + Math.sin(t * 2.2 + i) * 0.25, 0); o.scale.setScalar(1.8 * FK); this._dirAlpha(o, a);
         }
       }
       /* --- silences: the big set piece is no longer a still blob: it enters from the horizon and flies past to one side --- */
@@ -659,9 +690,9 @@
         const p = Math.max(0, (t - D.silT0) / SIL_D), idx = Math.floor(p), u = p - idx, sel = D.silBase + idx;
         const key = SIL_KEYS[mod(sel, SIL_KEYS.length)], spec = SILSPEC[key], o = spec && this._dirGet('sil', key, 0, false);
         if (o) {
-          const side = (sel & 1) ? 1 : -1, z = lerp(-360, 70, u), bd = this._bend(t, Math.min(z, -20), 0.4);
-          o.position.set(side * spec.x * (1 - 0.5 * ss(u)) + bd.x, spec.y + bd.y, z);
-          o.rotation.set(0, t * 0.1 + side * 0.4, 0); o.scale.setScalar(spec.s);
+          const side = (sel & 1) ? 1 : -1, z = lerp(-2800, 220, u), bd = this._bend(t, Math.min(z, -20), 0.4);
+          o.position.set(side * spec.x * SILK * (1 - 0.5 * ss(u)) + bd.x, spec.y * SILK + bd.y, z);
+          o.rotation.set(0, t * 0.1 + side * 0.4, 0); o.scale.setScalar(spec.s * SILK);
           this._dirAlpha(o, fadeUV(u, 0.18) * spec.a);
         }
       } else D.silT0 = null;
@@ -712,29 +743,29 @@
       if (this._shipReady) {
         this.shipGroup.visible = true;
         this.shipGroup.position.x = run.ship.x * LANE;
-        this.shipGroup.position.y = HOVER_SHIP + run.lift * 2.4;
+        this.shipGroup.position.y = HOVER_SHIP + run.lift * 2.4 * ROAD_K; this.shipGroup.scale.setScalar(SHIP_K);
         this.shipGroup.rotation.set(run.pitch, 0, run.roll);
       } else this.shipGroup.visible = false;
 
       /* centre reticle: a small diamond on the road at the ship's centre line = the only point the gates judge */
       if (!this._ret) {
         this._ret = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.26, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        this._ret.rotation.x = -Math.PI / 2; this._ret.rotation.z = Math.PI / 4; this.cueGroup.add(this._ret);
+        this._ret.scale.setScalar(ROAD_K); this._ret.rotation.x = -Math.PI / 2; this._ret.rotation.z = Math.PI / 4; this.cueGroup.add(this._ret);
       }
       this._ret.visible = !!this._shipReady; this._ret.position.set(run.ship.x * LANE, 0.06, 0);
       let gx = null;
       if (ghostPath) gx = RESPROG.ghostX(ghostPath, t);
       if (gx != null && this.ghostGroup.children.length) {
-        this.ghostGroup.visible = true; this.ghostGroup.position.set(gx * LANE, HOVER_GHOST, 0);
+        this.ghostGroup.visible = true; this.ghostGroup.position.set(gx * LANE, HOVER_GHOST, 0); this.ghostGroup.scale.setScalar(SHIP_K);
       } else this.ghostGroup.visible = false;
 
       // chase camera. It also leans a little into the road ahead (D-23), capped so cues never leave the frame.
-      const base = this.portrait ? { dist: 21, height: 6.6 } : { dist: 14, height: 4.6 };
-      const dist = base.dist - 6 * cam, height = base.height - 1.2 * cam;
-      const la = this._c(t + 0.9, this._tmp), lx = Math.max(-5, Math.min(5, (la.x - this._base.x) * 0.22)), ly = Math.max(-2, Math.min(2, (la.y - this._base.y) * 0.3));
-      this.camera.position.set(this.shipGroup.position.x * 0.35 + (cp ? cp.yaw * 10 : 0), height, dist * (1 - 0.3 * (op || 0)));
+      const RK = ROAD_K, base = this.portrait ? { dist: 21 * RK, height: 6.6 * RK } : { dist: 14 * RK, height: 4.6 * RK };
+      const dist = base.dist - 6 * RK * cam, height = base.height - 1.2 * RK * cam;
+      const la = this._c(t + 0.9, this._tmp), lx = Math.max(-5 * RK, Math.min(5 * RK, (la.x - this._base.x) * 0.22)), ly = Math.max(-2 * RK, Math.min(2 * RK, (la.y - this._base.y) * 0.3));
+      this.camera.position.set(this.shipGroup.position.x * 0.35 + (cp ? cp.yaw * 10 * RK : 0), height, dist * (1 - 0.3 * (op || 0)));
       this.camera.rotation.z = -run.roll * 0.2 * cam + (cp ? cp.roll : 0);
-      this.camera.lookAt(this.shipGroup.position.x * 0.2 + lx, 1.2 + ly, -18 * (1 - 0.4 * cam));
+      this.camera.lookAt(this.shipGroup.position.x * 0.2 + lx, 1.2 * RK + ly, -18 * RK * 1.5 * (1 - 0.4 * cam));
 
       // cues: z from song time (D-17: linear in time-to-arrival), x/y from the road curve at that time
       this._gates.forEach(g => { g.inUse = false; g.inst.group.visible = false; });
@@ -742,7 +773,7 @@
       this._pulses.forEach(p => { p.inUse = false; p.mesh.visible = false; });
       /* R2: the drawn gate is exactly the Good zone (core: span * HIT_CORE), judged on the ship's centre line only */
       const core = run.cfg && run.cfg.core != null ? run.cfg.core : ((root.RES && root.RES.HIT_CORE) || 0.6);
-      const R = Math.max(0.55, (run.cfg ? run.cfg.span : 0.2) * core * LANE), cues = run.cues, sl = this._slope, c = this._tmp;
+      const R = Math.max(0.55 * ROAD_K, (run.cfg ? run.cfg.span : 0.2) * core * LANE), cues = run.cues, sl = this._slope, c = this._tmp;
       for (let i = Math.max(0, run.next - 8); i < cues.length; i++) {
         const q = cues[i], u = q.t - t; if (u > T_AHEAD - 0.1) break; if (u < -0.4) continue;
         const k = u < 0 ? Math.min(1, -u / 0.4) : 0, fade = Math.min(1, (T_AHEAD - 0.1 - u) / 0.5), alpha = Math.max(0, (1 - k) * Math.max(0, fade));
@@ -751,9 +782,10 @@
         const yaw = Math.atan2(-sl.x, Z_PER_S), pit = Math.atan2(sl.y, Z_PER_S);
         if (q.type === 'ring') {
           const px = rx + q.x * LANE, g = this._gate();
-          g.inst.group.position.set(px, ry + HOVER_SHIP + 0.2, z); g.inst.group.rotation.set(pit, yaw, 0);
-          g.inst.update({ state: q.state, alpha, R, t, k, id: g.id });
-          const pad = this._pad(q.state); pad.position.set(px, ry + 0.04, z); pad.rotation.set(-Math.PI / 2 + pit, 0, 0); pad.scale.set(2 * R * DECOR, 2.2, 1); pad.material.opacity = 0.22 * alpha;
+          g.inst.group.position.set(px, ry + HOVER_SHIP + 0.2 * SHIP_K, z); g.inst.group.rotation.set(pit, yaw, 0);
+          const bc = 1 + 3 * ss(Math.max(0, u) / T_AHEAD);   // far gates: only the decorative rings and the pad grow, the Good ring stays exact (D-34)
+          g.inst.update({ state: q.state, alpha, R, t, k, id: g.id, bc });
+          const pad = this._pad(q.state); pad.position.set(px, ry + 0.04, z); pad.rotation.set(-Math.PI / 2 + pit, 0, 0); pad.scale.set(2 * R * DECOR * bc, 2.2 * ROAD_K * 1.5 * bc, 1); pad.material.opacity = 0.22 * alpha;
         } else if (!this._wallFx) {   // the old flat bar is replaced by the energy wall (energywall.js)
           const mesh = this._pulse(q.state); mesh.position.set(rx, ry + HOVER_SHIP, z); mesh.rotation.set(pit, yaw, 0); mesh.material.opacity = alpha;
         }
@@ -773,12 +805,12 @@
       const self = this, p0 = new THREE.Vector3(), tc = { x: 0, y: 0 }, tb = { x: 0, y: 0 }, dv = { x: 0, y: 0 };
       const R = { x: 1, y: 0, z: 0 };
       return {
-        scene: this.scene, camera: this.camera, look: 2.0,
+        scene: this.scene, camera: this.camera, look: 2.0, fxScale: ROAD_K * 2, shipScale: SHIP_K,
         roadWidth: () => 2 * ROAD_HALF_W,
         laneOffset: x => x * LANE,
         shipHeight: () => HOVER_SHIP,
-        wallHeight: () => 3.4,
-        wingSpan: () => 1.2,
+        wallHeight: () => 3.4 * ROAD_K * 2.2,
+        wingSpan: () => 1.2 * SHIP_K,
         scroll: v => v.set(0, 0, Z_PER_S),
         viewportHeight: () => (self.renderer && self.renderer.domElement ? self.renderer.domElement.height : innerHeight),
         frameAt(dt, o) {
@@ -806,5 +838,5 @@
   root.RES3D = RES3D;
   RES3D.supported = supported;
   RES3D.PROFILES = PROFILES; RES3D.GATE_STYLES = GATE_STYLES; RES3D.THEMES = THEMES;
-  RES3D._internals = { hash, rng, Z_PER_S, T_BACK, T_AHEAD, LANE };
+  RES3D._internals = { hash, rng, Z_PER_S, T_BACK, T_AHEAD, LANE, ROAD_HALF_W, SHIP_K, ROAD_K, SPEED_K, ENV_K };
 })(typeof window !== 'undefined' ? window : globalThis);
