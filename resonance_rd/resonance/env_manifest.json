@@ -1,0 +1,270 @@
+{
+  "schema": 1,
+  "kit": "resonance-env-kit",
+  "pieces": {
+    "road_straight": {
+      "category": "road",
+      "hd": {
+        "glb": "profiles/hd/env/road_straight.glb",
+        "tris": 202
+      },
+      "lite": {
+        "glb": "profiles/lite/env/road_straight.glb",
+        "tris": 44
+      }
+    },
+    "road_widen": {
+      "category": "road",
+      "hd": {
+        "glb": "profiles/hd/env/road_widen.glb",
+        "tris": 344
+      },
+      "lite": {
+        "glb": "profiles/lite/env/road_widen.glb",
+        "tris": 52
+      }
+    },
+    "nebula": {
+      "category": "silence",
+      "hd": {
+        "glb": "profiles/hd/env/nebula.glb",
+        "tris": 320
+      },
+      "lite": {
+        "glb": "profiles/lite/env/nebula.glb",
+        "tris": 80
+      }
+    },
+    "ringed_planet": {
+      "category": "silence",
+      "hd": {
+        "glb": "profiles/hd/env/ringed_planet.glb",
+        "tris": 2544
+      },
+      "lite": {
+        "glb": "profiles/lite/env/ringed_planet.glb",
+        "tris": 320
+      }
+    },
+    "light_creature": {
+      "category": "silence",
+      "hd": {
+        "glb": "profiles/hd/env/light_creature.glb",
+        "tris": 764
+      },
+      "lite": {
+        "glb": "profiles/lite/env/light_creature.glb",
+        "tris": 156
+      }
+    },
+    "manta": {
+      "category": "creature",
+      "hd": {
+        "glb": "profiles/hd/env/manta.glb",
+        "tris": 226
+      },
+      "lite": {
+        "glb": "profiles/lite/env/manta.glb",
+        "tris": 64
+      }
+    },
+    "shoal_fish": {
+      "category": "creature",
+      "hd": {
+        "glb": "profiles/hd/env/shoal_fish.glb",
+        "tris": 38
+      },
+      "lite": {
+        "glb": "profiles/lite/env/shoal_fish.glb",
+        "tris": 25
+      }
+    },
+    "gantry": {
+      "category": "overhead",
+      "hd": {
+        "glb": "profiles/hd/env/gantry.glb",
+        "tris": 180
+      },
+      "lite": {
+        "glb": "profiles/lite/env/gantry.glb",
+        "tris": 108
+      }
+    },
+    "skysign": {
+      "category": "overhead",
+      "hd": {
+        "glb": "profiles/hd/env/skysign.glb",
+        "tris": 116
+      },
+      "lite": {
+        "glb": "profiles/lite/env/skysign.glb",
+        "tris": 92
+      }
+    },
+    "crystal_spire": {
+      "category": "level",
+      "hd": {
+        "glb": "profiles/hd/env/crystal_spire.glb",
+        "tris": 648
+      },
+      "lite": {
+        "glb": "profiles/lite/env/crystal_spire.glb",
+        "tris": 144
+      }
+    },
+    "monolith": {
+      "category": "level",
+      "hd": {
+        "glb": "profiles/hd/env/monolith.glb",
+        "tris": 284
+      },
+      "lite": {
+        "glb": "profiles/lite/env/monolith.glb",
+        "tris": 156
+      }
+    },
+    "moon": {
+      "category": "level",
+      "hd": {
+        "glb": "profiles/hd/env/moon.glb",
+        "tris": 4352
+      },
+      "lite": {
+        "glb": "profiles/lite/env/moon.glb",
+        "tris": 720
+      }
+    },
+    "neon_arrow": {
+      "category": "sign",
+      "hd": {
+        "glb": "profiles/hd/env/neon_arrow.glb",
+        "tris": 132
+      },
+      "lite": {
+        "glb": "profiles/lite/env/neon_arrow.glb",
+        "tris": 60
+      }
+    },
+    "neon_bars": {
+      "category": "sign",
+      "hd": {
+        "glb": "profiles/hd/env/neon_bars.glb",
+        "tris": 108
+      },
+      "lite": {
+        "glb": "profiles/lite/env/neon_bars.glb",
+        "tris": 84
+      }
+    },
+    "neon_ring": {
+      "category": "sign",
+      "hd": {
+        "glb": "profiles/hd/env/neon_ring.glb",
+        "tris": 268
+      },
+      "lite": {
+        "glb": "profiles/lite/env/neon_ring.glb",
+        "tris": 172
+      }
+    },
+    "holo_head": {
+      "category": "hologram",
+      "hd": {
+        "glb": "profiles/hd/env/holo_head.glb",
+        "tris": 1508
+      },
+      "lite": {
+        "glb": "profiles/lite/env/holo_head.glb",
+        "tris": 440
+      }
+    },
+    "holo_wave": {
+      "category": "hologram",
+      "hd": {
+        "glb": "profiles/hd/env/holo_wave.glb",
+        "tris": 320
+      },
+      "lite": {
+        "glb": "profiles/lite/env/holo_wave.glb",
+        "tris": 176
+      }
+    },
+    "holo_globe": {
+      "category": "hologram",
+      "hd": {
+        "glb": "profiles/hd/env/holo_globe.glb",
+        "tris": 792
+      },
+      "lite": {
+        "glb": "profiles/lite/env/holo_globe.glb",
+        "tris": 204
+      }
+    },
+    "traffic_craft": {
+      "category": "traffic",
+      "hd": {
+        "glb": "profiles/hd/env/traffic_craft.glb",
+        "tris": 76
+      },
+      "lite": {
+        "glb": "profiles/lite/env/traffic_craft.glb",
+        "tris": 40
+      }
+    },
+    "traffic_convoy": {
+      "category": "traffic",
+      "hd": {
+        "glb": "profiles/hd/env/traffic_convoy.glb",
+        "tris": 216
+      },
+      "lite": {
+        "glb": "profiles/lite/env/traffic_convoy.glb",
+        "tris": 108
+      }
+    },
+    "traffic_drone": {
+      "category": "traffic",
+      "hd": {
+        "glb": "profiles/hd/env/traffic_drone.glb",
+        "tris": 240
+      },
+      "lite": {
+        "glb": "profiles/lite/env/traffic_drone.glb",
+        "tris": 96
+      }
+    },
+    "far_spire": {
+      "category": "far",
+      "hd": {
+        "glb": "profiles/hd/env/far_spire.glb",
+        "tris": 412
+      },
+      "lite": {
+        "glb": "profiles/lite/env/far_spire.glb",
+        "tris": 262
+      }
+    },
+    "far_ring": {
+      "category": "far",
+      "hd": {
+        "glb": "profiles/hd/env/far_ring.glb",
+        "tris": 800
+      },
+      "lite": {
+        "glb": "profiles/lite/env/far_ring.glb",
+        "tris": 364
+      }
+    },
+    "far_colossus": {
+      "category": "far",
+      "hd": {
+        "glb": "profiles/hd/env/far_colossus.glb",
+        "tris": 340
+      },
+      "lite": {
+        "glb": "profiles/lite/env/far_colossus.glb",
+        "tris": 220
+      }
+    }
+  }
+}
