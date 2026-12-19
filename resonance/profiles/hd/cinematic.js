@@ -2,6 +2,7 @@
    Optional and isolated. render3d.js calls into it through a few hooks; if anything here throws, RES3D falls back
    to its plain render. URL switches:
      ?cine=0     off (compare with the old look)        ?cine=1   force on (also in the lite profile)
+     ?grade=0   no colour grade pass (saturation / vignette)
      ?q=low      no bloom, no mirror (sky + PBR only)   ?q=med    bloom at 2x MSAA        ?q=high (default)
    What it does:
      - space skybox + image based lighting (PMREM) so metallic GLB parts have something to reflect
@@ -14,6 +15,7 @@
   const qs = (typeof location !== 'undefined') ? location.search : '';
   const MODE = /[?&]cine=0\b/.test(qs) ? 0 : /[?&]cine=1\b/.test(qs) ? 2 : 1;
   const Q = (qs.match(/[?&]q=(low|med|high)\b/) || [])[1] || 'high';
+  const GRADE_ON = !/[?&]grade=0\b/.test(qs);   // ?grade=0 turns the colour grade off (compare)
   let Z_PER_S = 150 / (2 * 1.6);          // overwritten in create() from RES3D._internals (render3d.js owns the world scale)
   const TAU = Math.PI * 2;
   const wanted = profile => MODE === 2 || (MODE === 1 && profile === 'hd');
@@ -26,10 +28,10 @@
   function skyCanvas(withLights) {
     const W = 2048, H = 1024, c = mk(W, H), x = c.getContext('2d'), r = rng(20261217);
     const g = x.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#02030a'); g.addColorStop(0.34, '#050818'); g.addColorStop(0.5, '#090b1e'); g.addColorStop(0.66, '#050818'); g.addColorStop(1, '#02030a');
+    g.addColorStop(0, '#02030a'); g.addColorStop(0.3, '#050818'); g.addColorStop(0.45, '#0e1630'); g.addColorStop(0.5, '#16223f'); g.addColorStop(0.55, '#0e1630'); g.addColorStop(0.7, '#050818'); g.addColorStop(1, '#02030a');
     x.fillStyle = g; x.fillRect(0, 0, W, H);
     x.globalCompositeOperation = 'lighter';
-    const pal = [[170, 40, 150], [40, 120, 210], [110, 50, 190], [20, 160, 170]];
+    const pal = [[110, 70, 120], [50, 90, 140], [80, 70, 130], [40, 110, 120]];
     for (let i = 0; i < 52; i++) {
       const cx = r() * W, cy = H * (0.26 + 0.48 * r()), rad = 90 + r() * 280, p = pal[i % 4], a = 0.012 + 0.02 * r();
       for (const ox of [0, -W, W]) {
@@ -48,7 +50,7 @@
     if (withLights) {   // bright coloured panels: only seen as reflections on metal
       x.globalCompositeOperation = 'source-over';
       const panel = (cx, cy, w, h, col) => { const gr = x.createRadialGradient(cx, cy, 0, cx, cy, w); gr.addColorStop(0, 'rgba(' + col + ',0.95)'); gr.addColorStop(0.5, 'rgba(' + col + ',0.45)'); gr.addColorStop(1, 'rgba(' + col + ',0)'); x.fillStyle = gr; x.fillRect(cx - w, cy - h, w * 2, h * 2); };
-      for (const [cx, cy, w, h, col] of [[300, 430, 220, 60, '60,220,255'], [900, 470, 260, 50, '255,70,200'], [1500, 420, 240, 60, '60,220,255'], [1900, 480, 200, 50, '255,70,200'], [1100, 300, 300, 120, '150,120,255'], [620, 600, 200, 50, '255,70,200'], [60, 400, 200, 55, '60,220,255'], [1250, 440, 230, 50, '255,70,200'], [1700, 330, 260, 90, '120,160,255'], [450, 520, 180, 45, '60,220,255']]) { panel(cx, cy, w, h, col); panel(cx - W, cy, w, h, col); panel(cx + W, cy, w, h, col); }
+      for (const [cx, cy, w, h, col] of [[300, 420, 340, 70, '205,220,245'], [1000, 400, 420, 110, '190,205,235'], [1650, 430, 320, 70, '205,220,245'], [700, 520, 280, 40, '255,225,190'], [1400, 330, 360, 100, '150,170,215']]) { panel(cx, cy, w, h, col); panel(cx - W, cy, w, h, col); panel(cx + W, cy, w, h, col); }
     }
     return c;
   }
@@ -73,7 +75,7 @@
     const rx = rough.getContext('2d'), ri = rx.createImageData(N, N);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const sm = 0.5 + 0.5 * Math.sin(x * 0.045 + Math.sin(y * 0.031) * 2.0) * Math.sin(y * 0.052 + Math.sin(x * 0.027) * 2.0);
-      const v = Math.max(0.08, Math.min(1, 0.16 + 0.3 * sm * sm + (h[y * N + x] < -0.2 ? 0.35 : 0) + 0.05 * r()));
+      const v = Math.max(0.04, Math.min(1, 0.06 + 0.2 * sm * sm + (h[y * N + x] < -0.2 ? 0.3 : 0) + 0.03 * r()));
       const o = (y * N + x) * 4; ri.data[o] = ri.data[o + 1] = ri.data[o + 2] = v * 255; ri.data[o + 3] = 255;
     }
     rx.putImageData(ri, 0, 0);
@@ -122,7 +124,7 @@
     const T = root.THREE, R = res.renderer, scene = res.scene, camera = res.camera;
     const U = { exp: { value: 1.0 } };
     const S = {
-      res, ok: false, exposure: 1.0, emScale: 0.4, q: Q, towerKit: [], prox: null, kitH: [], mirSrc: null, mirN: -1,
+      res, ok: false, exposure: 1.0, emScale: 0.4, roadMin: 0.60, roadMax: 0.97, grade: { sat: 0.80, vig: 0.28, teal: 0.05 }, q: Q, towerKit: [], prox: null, kitH: [], mirSrc: null, mirN: -1,
       eng: { col: new T.Color(0.4, 0.9, 1.0), rear: 2.2, half: 0.7, y: 0.2, acc: 0 }
     };
     if (res._internals && res._internals.Z_PER_S) Z_PER_S = res._internals.Z_PER_S;
@@ -152,7 +154,18 @@
       comp.addPass(new T.RenderPass(scene, camera));
       const bloom = new T.UnrealBloomPass(new T.Vector2(w * pr, h * pr), 0.42, 0.38, hasF ? 1.1 : 0.9);
       bloom.renderTargetBright.texture.type = type; bloom.renderTargetsHorizontal.concat(bloom.renderTargetsVertical).forEach(t => { t.texture.type = type; });
-      comp.addPass(bloom); const out = new T.ShaderPass(T.CopyShader); out.renderToScreen = true; comp.addPass(out);
+      comp.addPass(bloom);
+      const out = GRADE_ON ? new T.ShaderPass({
+        uniforms: { tDiffuse: { value: null }, uSat: { value: S.grade.sat }, uVig: { value: S.grade.vig }, uTeal: { value: S.grade.teal } },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform sampler2D tDiffuse; uniform float uSat; uniform float uVig; uniform float uTeal; varying vec2 vUv;' +
+          'void main(){ vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));' +
+          ' vec3 col = mix(vec3(l), c.rgb, uSat);' +                                            // desaturate
+          ' col += vec3(-0.4, 0.2, 0.6) * uTeal * (1.0 - smoothstep(0.0, 0.5, l));' +           // cool shadows
+          ' vec2 d = vUv - 0.5; col *= 1.0 - uVig * smoothstep(0.25, 0.85, length(d) * 1.35);' + // vignette
+          ' gl_FragColor = vec4(col, c.a); }'
+      }) : new T.ShaderPass(T.CopyShader);
+      out.renderToScreen = true; comp.addPass(out); S.gradePass = out;
       S.bloom = bloom; return comp;
     }
     S.resize = function (w, h, pr) {
@@ -180,7 +193,7 @@
         (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => {
           if (!m || !m.isMeshStandardMaterial) return;
           if (str[m.name] && m.emissive) m.emissiveIntensity = str[m.name] * S.emScale;
-          if (/\/tower_0\d\.glb/.test(path)) { m.metalness = Math.min(m.metalness, 0.35); m.color.multiplyScalar(2.2); m.envMapIntensity = 1.8; }
+          if (/\/tower_0\d\.glb/.test(path)) { m.metalness = Math.min(m.metalness, 0.35); m.color.multiplyScalar(1.8); m.envMapIntensity = 1.5; }
         });
       });
       const a = /ringed_planet\.glb/.test(path) ? { r: 18.0, col: 0x5fa8ff, pow: 3.2, gain: 1.15 } : /\/moon\.glb/.test(path) ? { r: 16.0, col: 0x9fb8e0, pow: 4.0, gain: 0.55 } : null;
@@ -194,7 +207,17 @@
     /* ---- road: glossy plates under the existing glowing grid, plus the ship mirror ---- */
     S.attachRoad = function () {
       const tx = roadTextures(T);
-      const mat = new T.MeshStandardMaterial({ color: 0x0b1326, metalness: 0.92, roughness: 1.0, roughnessMap: tx.rough, normalMap: tx.norm, normalScale: new T.Vector2(0.9, 0.9), transparent: true, opacity: 0.74, depthWrite: false, side: T.DoubleSide, fog: false, envMapIntensity: 2.6 });
+      const mat = new T.MeshStandardMaterial({ color: 0x0b1326, metalness: 0.95, roughness: 1.0, roughnessMap: tx.rough, normalMap: tx.norm, normalScale: new T.Vector2(0.35, 0.35), transparent: true, opacity: 0.97, depthWrite: false, side: T.DoubleSide, fog: true, envMapIntensity: 1.4 });
+      /* mirror road: opacity follows Fresnel. Far / grazing road is an almost opaque mirror (0.97); road seen steeply (near the ship) keeps
+         0.60 so the flipped ship underneath still shows through. [TUNE]: uRoadMin, uRoadMax */
+      const baseOBC = T.MeshStandardMaterial.prototype.onBeforeCompile;
+      mat.onBeforeCompile = function (shader) {
+        baseOBC.call(this, shader);
+        shader.uniforms.uRoadMin = { value: S.roadMin }; shader.uniforms.uRoadMax = { value: S.roadMax };
+        shader.fragmentShader = 'uniform float uRoadMin; uniform float uRoadMax;\n' + shader.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+          'float rdF = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0); gl_FragColor = vec4( outgoingLight, mix(uRoadMin, uRoadMax, rdF) );');
+      };
+      mat.customProgramCacheKey = function () { return 'cine-road'; };
       const mesh = new T.Mesh(res._ribbon.geometry, mat); mesh.renderOrder = -5; mesh.frustumCulled = false; mesh.position.y = -0.015;
       res.roadGroup.add(mesh); S.roadMesh = mesh;
       if (S.q !== 'low') {

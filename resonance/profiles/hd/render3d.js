@@ -47,14 +47,14 @@
   const T_BACK = 0.3, T_AHEAD = LOOK * DMAX + 0.1;      // cues are drawn over [t - T_BACK, t + T_AHEAD]
   const T_VIS = ROAD_AHEAD;                             // road furniture (dashes, beat lines, pylons, towers) is drawn this far ahead
   const LONG = Math.max(1, SPEED_K * 0.7);              // road plates are longer than wide, so the grid does not strobe at speed
-  const FOG_NEAR = 60 * SPEED_K, FOG_FAR = 2200, CAM_FAR = 9000;
+  const FOG_NEAR = 60 * SPEED_K, FOG_FAR = 1500, CAM_FAR = 9000;
   const HOVER_SHIP = 0.65 * SHIP_K, HOVER_GHOST = 0.4 * SHIP_K;
   const PYL_W = 0.6 * ROAD_K, PYL_H = 9 * ROAD_K;
   const TW_TOP0 = 90, TW_TOPR = 420, TW_BOT = 500, TW_GAP0 = 25, TW_GAPR = 70;   // near towers (m, before ENV_K)
   const FAR_H0 = 700, FAR_HR = 1500, FAR_LAT0 = 220, FAR_LATR = 900, FAR_BOT = 400, FAR_R = 2700, FAR_Z0 = 2500;   // colossi
   const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5;
   const TWO_PI = Math.PI * 2;
-  const FOG_COL = 0x0b0d12;
+  const FOG_COL = 0x16223f;   // = sky horizon glow (cinematic.js skyCanvas), so distance fades into haze, not black [TUNE]
 
   /* ---- scenery director tables ([TUNE] everything; the level themes are a proposal until the owner confirms them) ---- */
   const SIL_KEYS = ['light_creature', 'manta', 'ringed_planet', 'nebula', 'far_colossus', 'far_ring'];
@@ -149,8 +149,8 @@
   }
 
   /* ---------- gate factories (D-21). Each returns {group, update(o)} with o = {state, alpha, R, t, k, id} ---------- */
-  const PENDING = { mercury: 0xcfe8ff, nova: 0xff9ad5 };
-  const STATE_COL = { perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+  const PENDING = { mercury: 0xfff0d8, nova: 0xffc98a };   // warm white: gameplay objects own the warm hue, the world is cool
+  const STATE_COL = { perfect: 0x7fe3a0, good: 0xf2c75c, miss: 0xf0605a };
 
   function makeMercury(P, env) {
     const group = new THREE.Group(); group.rotation.order = 'YXZ';
@@ -189,7 +189,7 @@
   function makeNova(P, glow) {
     const group = new THREE.Group(); group.rotation.order = 'YXZ';
     const mk = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
-    const ringMat = mk(0x77ccff), spikeMat = mk(PENDING.nova), coreMat = mk(0xffffff);
+    const ringMat = mk(0xfff0d8), spikeMat = mk(PENDING.nova), coreMat = mk(0xffffff);
     const ring = new THREE.Mesh(Gates.novaRing, ringMat); ring.rotation.z = Math.PI / 4; group.add(ring); // 4 tubular segments = diamond frame
     const spikes = new THREE.Group(); group.add(spikes);
     for (let k = 0; k < P.spikes; k++) {
@@ -198,7 +198,7 @@
       m.scale.set(0.07, len, 0.07); m.rotation.z = k * Math.PI / P.spikes; spikes.add(m);
     }
     const core = new THREE.Mesh(Gates.novaCore, coreMat); group.add(core);
-    const outerMat = mk(0x77ccff), goodMat = mk(0xffffff);
+    const outerMat = mk(0xfff0d8), goodMat = mk(0xffffff);
     const outer = new THREE.Mesh(Gates.novaOuter, outerMat), good = new THREE.Mesh(Gates.novaGood, goodMat); outer.rotation.z = Math.PI / 4; good.rotation.z = Math.PI / 4; group.add(outer); group.add(good);
     const sprMat = new THREE.SpriteMaterial({ map: glow, color: PENDING.nova, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     const spr = new THREE.Sprite(sprMat); spr.scale.set(3.2, 3.2, 1); group.add(spr);
@@ -206,7 +206,7 @@
       group,
       update(o) {
         const sc = STATE_COL[o.state];
-        ringMat.color.setHex(sc || 0x77ccff); spikeMat.color.setHex(sc || PENDING.nova);
+        ringMat.color.setHex(sc || 0xfff0d8); spikeMat.color.setHex(sc || PENDING.nova);
         sprMat.color.setHex(sc || PENDING.nova);
         ringMat.opacity = o.alpha * 0.9; spikeMat.opacity = o.alpha * 0.85; coreMat.opacity = o.alpha; sprMat.opacity = o.alpha * 0.55;
         const pulse = 1 + 0.12 * Math.sin(o.t * 9 + o.id * 1.7);
@@ -215,7 +215,7 @@
         spikes.scale.setScalar(pulse); spikes.rotation.z = o.t * 0.4 + o.id;
         core.scale.setScalar(0.9 + 0.2 * Math.sin(o.t * 11 + o.id));
         ring.rotation.z = Math.PI / 4 - o.t * 0.3; good.rotation.z = ring.rotation.z; outer.rotation.z = Math.PI / 4 + o.t * 0.2;
-        outerMat.color.setHex(sc || 0x77ccff); goodMat.color.setHex(sc ? sc : 0xffffff); outer.scale.setScalar(o.bc || 1);
+        outerMat.color.setHex(sc || 0xfff0d8); goodMat.color.setHex(sc ? sc : 0xffffff); outer.scale.setScalar(o.bc || 1);
         outerMat.opacity = o.alpha * 0.55; goodMat.opacity = o.alpha * (0.8 + 0.2 * Math.sin(o.t * 8 + o.id));
       }
     };
@@ -403,7 +403,7 @@
       geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(N * 2 * 2), 2));
       this._ribbon = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-        uniforms: { uT: { value: 0 }, uCol: { value: new THREE.Color(0x55ccff) } },
+        uniforms: { uT: { value: 0 }, uCol: { value: new THREE.Color(0x6f93c4) } },
         vertexShader: 'varying vec2 vUv; varying float vD; void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.); vD=-mv.z; gl_Position=projectionMatrix*mv; }',
         /* energy-field road: translucent, tile grid as glowing lines (width grows with distance to avoid aliasing), bright shoulders,
            a slow pulse travelling forward. uv is in tile units anchored to song time, so the grid scrolls exactly with the road. */
@@ -413,12 +413,12 @@
           ' float lf=1.-smoothstep(' + (60 * SPEED_K).toFixed(1) + ',' + (200 * SPEED_K).toFixed(1) + ',vD); float ff=1.-smoothstep(' + (220 * SPEED_K).toFixed(1) + ',' + (520 * SPEED_K).toFixed(1) + ',vD);' +
           ' float ex=min(vUv.x,2.-vUv.x); float edge=exp(-ex*10.);' +
           ' float pulse=.5+.5*sin(g.y*.7-uT*3.);' +
-          ' float a=(.03+.03*pulse)*ff+line*lf*(.26+.2*pulse)+edge*.5*(.35+.65*ff);' +
+          ' float a=(.03+.03*pulse)*ff+line*lf*(.12+.1*pulse)+edge*.3*(.35+.65*ff);' +
           ' gl_FragColor=vec4(uCol,clamp(a,0.,1.)); }'
       }));
       this._ribbon.frustumCulled = false; this.roadGroup.add(this._ribbon);
-      const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.55, fog: false });
-      this._edgeL = mkLine(N, edge(0x77ccff), false); this._edgeR = mkLine(N, edge(0xff77aa), false);
+      const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.35, fog: false });
+      this._edgeL = mkLine(N, edge(0x8fb0d8), false); this._edgeR = mkLine(N, edge(0x8fb0d8), false);
       this._dashPeriod = 0.3; this._dashMax = 64;
       this._dash = mkLine(this._dashMax * 2, new THREE.LineBasicMaterial({ color: 0x5a6688, transparent: true, opacity: 0.55 }), true);
       this._beatMax = 48;
@@ -427,13 +427,13 @@
       // pylons on both shoulders, anchored to song time so they stream past in sync with the music
       this._pylons = [];
       const pg = new THREE.BoxGeometry(PYL_W, PYL_H, PYL_W);
-      const pm = [new THREE.MeshBasicMaterial({ color: 0x77ccff, transparent: true, opacity: 0.7 }), new THREE.MeshBasicMaterial({ color: 0xff77aa, transparent: true, opacity: 0.7 })];
+      const pm = [new THREE.MeshBasicMaterial({ color: 0x8fb0d8, transparent: true, opacity: 0.5 }), new THREE.MeshBasicMaterial({ color: 0x8fb0d8, transparent: true, opacity: 0.5 })];
       const per = Math.ceil((T_VIS + T_BACK) / P.pylonStep) + 2;
       for (let i = 0; i < per; i++) for (let s = 0; s < 2; s++) { const m = new THREE.Mesh(pg, pm[s]); m.visible = false; this.roadGroup.add(m); this._pylons.push({ m, side: s ? 1 : -1 }); }
       this._pylonStep = P.pylonStep;
       // dark towers of uneven height on both shoulders, light caps (Skydreams look), anchored to song time
       this._towerStep = P.pylonStep * 4.4; this._towers = [];
-      const tg = new THREE.BoxGeometry(2.2, 1, 2.2), side = new THREE.MeshBasicMaterial({ color: 0x10183a }), cap = new THREE.MeshBasicMaterial({ color: 0x8f9bff });
+      const tg = new THREE.BoxGeometry(2.2, 1, 2.2), side = new THREE.MeshBasicMaterial({ color: 0x10183a }), cap = new THREE.MeshBasicMaterial({ color: 0x2a3550 });
       const tn = Math.ceil((T_VIS + T_BACK) / this._towerStep) + 2;
       for (let i = 0; i < tn * 2; i++) { const m = new THREE.Mesh(tg, [side, side, cap, side, side, side]); m.visible = false; this.roadGroup.add(m); this._towers.push(m); }
       this._buildSpeed(P);
@@ -454,7 +454,7 @@
       this._streaks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       this._streaks.frustumCulled = false; this.roadGroup.add(this._streaks);
       /* far colossi: huge dark megastructures rising from an abyss, drifting past at a little over road speed (parallax) */
-      const side = new THREE.MeshBasicMaterial({ color: 0x0a1226 }), cap = new THREE.MeshBasicMaterial({ color: 0x3a4a9a }), bg = new THREE.BoxGeometry(1, 1, 1);
+      const side = new THREE.MeshBasicMaterial({ color: 0x0a1226 }), cap = new THREE.MeshBasicMaterial({ color: 0x1f2a4a }), bg = new THREE.BoxGeometry(1, 1, 1);
       this._far = [];
       for (let i = 0; i < f; i++) {
         const m = new THREE.Mesh(bg, [side, side, cap, side, side, side]), s = i % 2 ? 1 : -1;
@@ -468,9 +468,9 @@
       for (let i = 0; i < n; i++) {
         const q = sp.m[i], z = -240 * SK + (((sp.ph[i] + t * Z * q) % R) + R) % R, len = sp.L[i] * q;
         this._c(t + Math.max(0, -z) / Z, c); const ox = (c.x - b.x) * 0.6, oy = (c.y - b.y) * 0.6;
-        const x = sp.bx[i] + ox, y = sp.by[i] + oy, f = Math.min(1, (240 * SK + z) / (50 * SK)) * Math.max(0, Math.min(1, (24 * ROAD_K - z) / (25 * SK))), k = f * 0.8, j = i * 6;
+        const x = sp.bx[i] + ox, y = sp.by[i] + oy, f = Math.min(1, (240 * SK + z) / (50 * SK)) * Math.max(0, Math.min(1, (24 * ROAD_K - z) / (25 * SK))), k = f * 0.4, j = i * 6;
         pa[j] = x; pa[j + 1] = y; pa[j + 2] = z; pa[j + 3] = x; pa[j + 4] = y; pa[j + 5] = z - len;
-        ca[j] = sp.c[i] ? 0.45 * k : 0.9 * k; ca[j + 1] = sp.c[i] ? 0.8 * k : 0.45 * k; ca[j + 2] = sp.c[i] ? 1.0 * k : 0.8 * k; ca[j + 3] = ca[j + 4] = ca[j + 5] = 0;
+        ca[j] = sp.c[i] ? 0.55 * k : 0.85 * k; ca[j + 1] = sp.c[i] ? 0.68 * k : 0.78 * k; ca[j + 2] = sp.c[i] ? 0.85 * k : 0.7 * k; ca[j + 3] = ca[j + 4] = ca[j + 5] = 0;
       }
       this._streaks.geometry.attributes.position.needsUpdate = true; this._streaks.geometry.attributes.color.needsUpdate = true;
       for (const o of this._far) {
@@ -710,13 +710,13 @@
       g.inUse = true; g.inst.group.visible = true; return g;
     },
     _pad(state) {
-      const COL = { pending: 0x9fb4e8, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+      const COL = { pending: 0xb9a98a, perfect: 0x7fe3a0, good: 0xf2c75c, miss: 0xf0605a };
       let p = this._pads.find(x => !x.inUse);
       if (!p) { const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); this.cueGroup.add(mesh); p = { mesh, inUse: false }; this._pads.push(p); }
       p.inUse = true; p.mesh.visible = true; p.mesh.material.color.setHex(COL[state] || COL.pending); return p.mesh;
     },
     _pulse(state) {
-      const COL = { pending: 0xe6e9f2, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+      const COL = { pending: 0xfff0d8, perfect: 0x7fe3a0, good: 0xf2c75c, miss: 0xf0605a };
       let m = this._pulses.find(x => !x.inUse);
       if (!m) { const mesh = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HALF_W * 1.7, 0.12, 0.12), new THREE.MeshBasicMaterial({ transparent: true })); mesh.rotation.order = 'YXZ'; this.cueGroup.add(mesh); m = { mesh, inUse: false }; this._pulses.push(m); }
       m.inUse = true; m.mesh.visible = true; m.mesh.material.color.setHex(COL[state] || COL.pending); return m.mesh;

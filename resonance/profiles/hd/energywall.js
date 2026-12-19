@@ -179,7 +179,7 @@ function create(THREE, ad, opt) {
   const lite = opt.quality === 'lite';
   const LOOK = ad.look || 2.0, KS = ad.fxScale || 1, SS = ad.shipScale || 1;   // KS: world scale of splinters, SS: ship scale (scale pass)
   const V3 = THREE.Vector3;
-  const colA = new THREE.Color(1.0, .36, .10), colB = new THREE.Color(1.0, .15, .62);
+  const colA = new THREE.Color(1.0, .36, .10), colB = new THREE.Color(1.0, .24, .10);
   const hot = new THREE.Color(1.0, .93, .82), cyan = new THREE.Color(.45, .82, 1.0);
   const group = new THREE.Group(); group.name = 'energywall'; ad.scene.add(group);
   const addBlend = { transparent: true, depthWrite: false, blending: THREE.CustomBlending,
