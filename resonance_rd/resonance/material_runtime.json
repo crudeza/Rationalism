@@ -1,0 +1,164 @@
+{
+ "MAT_G_glass": {
+  "emissive": 0.0
+ },
+ "PBR_HULL_01": {
+  "emissive": 6.0
+ },
+ "PBR_WING_L_01": {
+  "emissive": 6.0
+ },
+ "PBR_WING_R_01": {
+  "emissive": 6.0
+ },
+ "MAT_G_glow": {
+  "emissive": 6.0
+ },
+ "PBR_ENGINE_01": {
+  "emissive": 6.0
+ },
+ "PBR_POD_L_01": {
+  "emissive": 6.0
+ },
+ "PBR_POD_R_01": {
+  "emissive": 6.0
+ },
+ "PBR_HULL_01_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_WING_L_01_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_WING_R_01_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_ENGINE_01_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_POD_L_01_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_POD_R_01_LITE": {
+  "emissive": 6.0
+ },
+ "MAT_H_glass": {
+  "emissive": 0.0
+ },
+ "PBR_HULL_02": {
+  "emissive": 6.0
+ },
+ "MAT_H_glow": {
+  "emissive": 7.0
+ },
+ "PBR_WING_L_02": {
+  "emissive": 6.0
+ },
+ "PBR_WING_R_02": {
+  "emissive": 6.0
+ },
+ "PBR_ENGINE_02": {
+  "emissive": 6.0
+ },
+ "PBR_POD_L_02": {
+  "emissive": 6.0
+ },
+ "PBR_POD_R_02": {
+  "emissive": 6.0
+ },
+ "PBR_HULL_02_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_WING_L_02_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_WING_R_02_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_ENGINE_02_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_POD_L_02_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_POD_R_02_LITE": {
+  "emissive": 6.0
+ },
+ "MAT_P_glass": {
+  "emissive": 0.0
+ },
+ "PBR_HULL_03": {
+  "emissive": 6.0
+ },
+ "PBR_WING_L_03": {
+  "emissive": 6.0
+ },
+ "PBR_WING_R_03": {
+  "emissive": 6.0
+ },
+ "MAT_P_glow": {
+  "emissive": 6.0
+ },
+ "PBR_ENGINE_03": {
+  "emissive": 6.0
+ },
+ "PBR_POD_L_03": {
+  "emissive": 6.0
+ },
+ "PBR_POD_R_03": {
+  "emissive": 6.0
+ },
+ "PBR_HULL_03_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_WING_L_03_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_WING_R_03_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_ENGINE_03_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_POD_L_03_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_POD_R_03_LITE": {
+  "emissive": 6.0
+ },
+ "PBR_ENV_RINGED_PLANET_01": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "ENV_PLANET_RING": {
+  "emissive": 2.0,
+  "alpha": 0.8500000238418579
+ },
+ "PBR_ENV_RINGED_PLANET_01_LITE": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "PBR_ENV_MOON_01": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "ENV_GLOW_CYAN": {
+  "emissive": 3.0,
+  "alpha": 1.0
+ },
+ "PBR_ENV_MOON_01_LITE": {
+  "emissive": 0.0,
+  "alpha": 1.0
+ },
+ "TWR_FACADE": {
+  "emissive": 4.0
+ },
+ "TWR_PLATE": {
+  "emissive": 5.0
+ },
+ "TWR_FACADE_LITE": {
+  "emissive": 4.0
+ },
+ "TWR_PLATE_LITE": {
+  "emissive": 5.0
+ }
+}

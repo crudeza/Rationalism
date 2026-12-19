@@ -1,0 +1,475 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>RESONANCE</title>
+<style>
+:root{--bg:#0b0d12;--fg:#d7dbe6;--a:#7cf;--b:#f7a}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+#c3d{position:fixed;inset:0;width:100%;height:100%;background:#0b0d12;z-index:0}
+#c{position:fixed;inset:0;width:100%;height:100%;background:none;z-index:1}
+.ov{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(11,13,18,.88);padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom);text-align:center;overflow:auto;touch-action:pan-y;z-index:4}
+.ov.hide{display:none}
+button,select,input{font:inherit;color:var(--fg);background:#1a1f2b;border:1px solid #3a4258;border-radius:8px;padding:10px 16px}
+button:active{background:#2a3350}
+button:disabled{opacity:.4}
+#songs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:90vw}
+#songs button.sel{border-color:var(--a);color:var(--a)}
+#topbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center}
+#upgList,#bldList{display:flex;flex-direction:column;gap:6px;max-width:420px;width:90vw}
+#upgList>div,#bldList>div{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;background:#141822;border:1px solid #262c3c;border-radius:8px;padding:8px 12px}
+#pulse{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));width:96px;height:96px;border-radius:50%;font-weight:700;display:none;z-index:3}
+body.play #pulse{display:block}
+#ver{position:fixed;left:8px;top:6px;font-size:11px;opacity:.6;z-index:5}
+#err{position:fixed;left:0;right:0;top:0;background:#b00020;color:#fff;font:12px monospace;padding:6px;z-index:9;display:none;white-space:pre-wrap}
+#log{font:11px monospace;opacity:.6;max-width:90vw}
+small{opacity:.7}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+</style></head><body>
+<div id="ver">RESONANCE rd-v5</div><div id="err"></div>
+<canvas id="c3d"></canvas>
+<canvas id="c"></canvas>
+<button id="pulse">ROLL</button>
+<div class="ov" id="menu">
+  <h2 style="margin:0">RESONANCE</h2>
+  <div id="topbar">Energy <b id="nrg">0</b>
+    <button id="openUpg">Upgrades</button><button id="openBld">Ship</button><button id="openSave">Save</button></div>
+  <div id="songs"></div>
+  <div>Difficulty <select id="tier"><option>easy</option><option selected>normal</option><option>elite</option></select>
+   &nbsp;Latency <input id="cal" type="number" value="0" step="10" style="width:80px"> ms
+   &nbsp;<label><input type="checkbox" id="ghostToggle" checked> Show ghost</label>
+   &nbsp;Gate <select id="gateSel"><option value="mercury">mercury</option><option value="nova">mini-nova</option></select></div>
+  <button id="go">Start</button>
+  <small>Move mouse / drag finger / A-D or arrows to steer left-right (instant) · Space / click / ROLL button = barrel roll through the energy walls · silences = flip special · ?full / ?lite force the graphics profile, ?gate=mercury|nova picks the cue gate, ?bot=1 autoplay, ?2d=1 flat test view (test only, not a playable fallback)</small>
+  <div id="msg"></div><div id="log"></div>
+</div>
+<div class="ov hide" id="res"><h2 id="rt"></h2><div id="rs"></div><button id="again">Menu</button></div>
+<div class="ov hide" id="upg">
+  <h2 style="margin:0">Upgrades</h2>
+  <small>Forgiveness and earnings only — upgrades never change ship speed.</small>
+  <div id="upgList"></div>
+  <button id="upgBack">Back</button>
+</div>
+<div class="ov hide" id="bld">
+  <h2 style="margin:0">Ship builder</h2>
+  <small>Cosmetic only, no stat differences between ships. These are the real GLB parts from Blender (W3).</small>
+  <div id="bldList"></div>
+  <button id="bldBack">Back</button>
+</div>
+<div class="ov hide" id="sv">
+  <h2 style="margin:0">Save</h2>
+  <small>Progress is saved automatically on this device. Copy this code to move it, or paste one to load it.</small>
+  <textarea id="svCode" rows="4" style="width:90vw;max-width:420px"></textarea>
+  <div><button id="svExport">Copy export code</button> <button id="svImport">Load code above</button></div>
+  <button id="svBack">Back</button>
+</div>
+<script>if(!/\/[^\/]*\.[a-z]+$/i.test(location.pathname)&&!location.pathname.endsWith('/'))location.replace(location.pathname+'/'+location.search+location.hash)</script>
+<!-- three.js r128 (classic, non-module) + GLTFLoader/DRACOLoader. The game is 3D in both profiles (D-22); if these fail
+     to load (blocked CDN, no WebGL) the menu says so and Start stays disabled. -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="vendor/three-r128/CopyShader.js"></script>
+<script src="vendor/three-r128/LuminosityHighPassShader.js"></script>
+<script src="vendor/three-r128/EffectComposer.js"></script>
+<script src="vendor/three-r128/RenderPass.js"></script>
+<script src="vendor/three-r128/ShaderPass.js"></script>
+<script src="vendor/three-r128/MaskPass.js"></script>
+<script src="vendor/three-r128/UnrealBloomPass.js"></script>
+<script src="profiles/hd/render3d.js"></script>
+<script src="profiles/hd/cinematic.js"></script>
+<script src="profiles/hd/energywall.js"></script>
+<script src="core/core.js"></script>
+<script src="core/progression.js"></script>
+<script src="core/cine.js"></script>
+<script>
+const VER='rd-v7', $=id=>document.getElementById(id), logEl=$('log');
+const log=s=>{logEl.textContent+=s+' · '};
+function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
+addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
+log('js ok');
+const WORLDS=[['cry-me-a-reverb','Cry Me A Reverb'],['nueva-anormalidad','Nueva Anormalidad'],['ganimedes','Ganimedes']];
+const NAME=Object.fromEntries(WORLDS);
+const SHIP_COLOR={gemini:'#9f0',halo:'#8040ff',petal:'#ff0550'};
+const BOT=/[?&]bot=1/.test(location.search), LOOK=2.0, CH=60;
+let save=RESPROG.loadSave();
+let lvl=2,failT=null,lastLvl=-1;   // stimulus ladder 0..4, owned by the core (run.ladder, D-28); this is just the view of it
+let mom=[];   // cinematic moments for this run (D-20), planned in begin()
+let world=RESPROG.WORLDS[0], state='menu', run=null, cm=null, man=null, aud=null, clock=null, bot=null, lastF=0,lastT=0, hollowUntil=0, flash=0, burst=0, lastDt=0;
+let ghostPath=null, ghostSamples=[];
+/* pulse cue = anti-tank energy wall (D-31 proposed): the player barrel-rolls through it. The press is still judged by the core
+   exactly like the old Pulse; the roll is the visual action, the wall is drawn by profiles/hd/energywall.js */
+const roller=window.ENERGYWALL?ENERGYWALL.makeRoller():{angle:0,rolling:false,press(){},update(){return 0},reset(){}};
+let wallFx=null;
+let showGhost=localStorage.getItem('res_showGhost')!=='0';
+$('ghostToggle').checked=showGhost;
+$('ghostToggle').onchange=()=>{showGhost=$('ghostToggle').checked;localStorage.setItem('res_showGhost',showGhost?'1':'0')};
+
+/* ---------- 3D (D-22): the whole game is 3D. One renderer, two budgets (hd / lite), chosen at load.
+   ?full / ?lite force a profile (?gfx=lite kept as an alias). If WebGL genuinely fails there is no alternate
+   game: the menu says why and Start stays disabled. ?2d=1 keeps the old flat view for tests only. ---------- */
+const FORCE2D=/[?&]2d=1/.test(location.search);
+function pickProfile(){
+  const q=location.search;
+  if(/[?&]full\b/.test(q))return 'hd';
+  if(/[?&]lite\b/.test(q)||/[?&]gfx=lite/.test(q))return 'lite';
+  let coarse=false;try{coarse=matchMedia('(pointer:coarse)').matches}catch(e){}
+  const mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const mem=navigator.deviceMemory||8, cores=navigator.hardwareConcurrency||8;
+  return (coarse||mob||mem<=4||cores<=4)?'lite':'hd';
+}
+function pickGate(){
+  const m=location.search.match(/[?&]gate=(mercury|nova)/);if(m)return m[1];
+  try{const v=localStorage.getItem('res_gate');if(v==='mercury'||v==='nova')return v}catch(e){}
+  return 'mercury';
+}
+let gateStyle=pickGate(), RES3D_ON=false, res3dInit=Promise.resolve();
+$('gateSel').value=gateStyle;
+function syncGates(){ if(window.RES3D&&RES3D.syncGateSelect){RES3D.syncGateSelect($('gateSel'),save);gateStyle=RES3D.gateStyle||gateStyle;try{tagVer()}catch(e){}} }
+function tagVer(){$('ver').textContent='RESONANCE '+VER+(RES3D_ON?' · '+RES3D.profile+' · '+RES3D.gateStyle:FORCE2D?' · 2d test':'')}
+$('gateSel').onchange=()=>{gateStyle=$('gateSel').value;try{localStorage.setItem('res_gate',gateStyle)}catch(e){}
+  if(window.RES3D&&RES3D_ON){RES3D.setGateStyle(gateStyle);tagVer()}};
+function no3d(why){RES3D_ON=false;$('c3d').style.display='none';$('go').disabled=true;
+  $('msg').textContent='3D could not start ('+why+'). Try another browser or add ?lite to the address.';showErr('3D unavailable: '+why);log('3d FAILED')}
+if(FORCE2D){$('c3d').style.display='none';log('2d test view (?2d=1)');tagVer()}
+else if(!window.RES3D||!RES3D.supported()){no3d(!window.RES3D?'renderer script did not load (blocked network?)':'no WebGL')}
+else{
+  RES3D.setProfile(pickProfile());RES3D.setGateStyle(gateStyle);
+  res3dInit=RES3D.init($('c3d')).then(()=>RES3D.buildShip(save.parts.equipped,false))
+    .then(()=>{RES3D_ON=true;log('3d ok ('+RES3D.profile+', gate '+RES3D.gateStyle+')');tagVer()})
+    .catch(e=>{console.warn('3D init failed',e);no3d(e&&e.message||e)});
+}
+
+/* ---------- audio director: chunk streaming on AudioContext clock, 3-band hollow mix ---------- */
+/* Mobile audio unlock: iOS/Android only allow creating+resuming an AudioContext while still inside the call
+   stack of a real user gesture (click/touch/key). Any `await` on a network fetch before that point (cuemap.json,
+   manifest.json...) yields to the event loop and the gesture "expires", so the context stays suspended forever
+   with no error — exactly the silent-on-mobile symptom. ensureAudioCtx() is called as the very first line of
+   begin(), synchronously, before any await, and the same context is re-used run to run. */
+let audioCtx=null;
+function ensureAudioCtx(){
+  if(!audioCtx||audioCtx.state==='closed'){const C=window.AudioContext||window.webkitAudioContext;audioCtx=new C();
+    try{if('audioSession' in navigator)navigator.audioSession.type='playback'}catch(e){}}
+  const p=audioCtx.resume();if(p&&p.catch)p.catch(()=>{});
+  return audioCtx;
+}
+addEventListener('pointerdown',ensureAudioCtx,{once:true});addEventListener('keydown',ensureAudioCtx,{once:true});
+class Audio3{
+  constructor(w,m,musicStart,ctx){this.w=w;this.m=m;this.ms=musicStart;this.buf={};this.sched={};this.ok=true;
+    this.ctx=ctx||ensureAudioCtx();
+    const x=this.ctx,bus=x.createGain(),mk=(t,f)=>{const n=x.createBiquadFilter();n.type=t;n.frequency.value=f;n.Q.value=.707;return n};
+    this.master=x.createGain();this.gL=x.createGain();this.gM=x.createGain();this.gH=x.createGain();
+    bus.connect(mk('lowpass',200)).connect(this.gL);
+    bus.connect(mk('highpass',200)).connect(mk('lowpass',3000)).connect(this.gM);
+    bus.connect(mk('highpass',3000)).connect(this.gH);
+    this.kL=x.createGain();this.kM=x.createGain();this.kH=x.createGain();this.gL.connect(this.kL);this.gM.connect(this.kM);this.gH.connect(this.kH);
+    this.dampL=mk('lowpass',20000);this.kL.connect(this.dampL).connect(this.master);[this.kM,this.kH].forEach(k=>k.connect(this.master));
+    this.master.connect(x.destination);this.bus=bus;this.lv=null}
+  /* Level 0..4. Losing a level cuts drastically (fast), regaining one comes back gently [TUNE]. Order of loss as the level falls:
+     highs go first (level 3), then the mids (2 half, 1 gone), and only at level 0, the last step before game over, the lows are
+     damped (quieter and muffled). The kick is full until then. */
+  setLevel(l){const t=this.ctx.currentTime,down=this.lv!=null&&l<this.lv,tc=down?0.05:0.25;this.lv=l;
+    const L=l>=1?1:0.5, M=[0,0,.5,1,1][l]||0, H=l>=4?1:0, cutoff=l>=1?20000:100;
+    [[this.kL,L],[this.kM,M],[this.kH,H]].forEach(([n,v])=>n.gain.setTargetAtTime(v,t,tc));
+    this.dampL.frequency.setTargetAtTime(cutoff,t,l>=1?0.25:0.08)}
+  /* game over (D-28): cuts everything, with its own falling sting, distinct from the ladder's level changes */
+  cut(){const x=this.ctx,t=x.currentTime;this.master.gain.cancelScheduledValues(t);this.master.gain.setTargetAtTime(0,t,0.06);
+    try{const o=x.createOscillator(),g=x.createGain();o.type='sawtooth';o.frequency.setValueAtTime(330,t);o.frequency.exponentialRampToValueAtTime(40,t+0.7);
+      g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(0.18,t+0.03);g.gain.exponentialRampToValueAtTime(0.0001,t+0.8);
+      o.connect(g).connect(x.destination);o.start(t);o.stop(t+0.85)}catch(e){}}
+  async load(i){if(i>=this.m.n||this.buf[i])return this.buf[i];
+    this.buf[i]=fetch(`audio/${this.w}_${i}.mp3`).then(r=>{if(!r.ok)throw new Error('audio '+r.status);return r.arrayBuffer()}).then(a=>this.ctx.decodeAudioData(a));return this.buf[i]}
+  async start(){await this.ctx.resume();await Promise.all([this.load(0),this.load(1)]);this.T0=this.ctx.currentTime+0.3;this.tick()}
+  now(){return this.ms+(this.ctx.currentTime-this.T0)}
+  tick(){const cur=Math.max(0,Math.floor((this.ctx.currentTime-this.T0)/CH));
+    for(let i=cur;i<=cur+2&&i<this.m.n;i++){ if(this.sched[i])continue; this.sched[i]=1;
+      this.load(i).then(b=>{const s=this.ctx.createBufferSource();s.buffer=b;s.connect(this.bus);
+        let when=this.T0+i*CH,off=0,n=this.ctx.currentTime;if(when<n){off=n-when;when=n}s.start(when,off)}).catch(e=>{this.ok=false;showErr(e)})}}
+  hollow(untilSongT){const x=this.ctx,t=x.currentTime;
+    [this.gM,this.gH].forEach(g=>{g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,0.03);
+      g.gain.setTargetAtTime(1,Math.max(t+0.1,this.T0+(untilSongT-this.ms)),0.05)})}
+  fade(){const t=this.ctx.currentTime;this.master.gain.setTargetAtTime(0,t,0.5);
+    setTimeout(()=>{this.ctx.close().catch(()=>{});if(audioCtx===this.ctx)audioCtx=null},2500)}
+  stop(){try{this.ctx.close()}catch(e){}if(audioCtx===this.ctx)audioCtx=null}
+}
+
+/* ---------- input ---------- */
+const cv=$('c'), g=cv.getContext('2d');
+let W=0,H=0,dpr=1;
+
+
+function resize(){dpr=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0);if(RES3D_ON)RES3D.resize(W,H)}
+addEventListener('resize',resize);addEventListener('orientationchange',resize);resize();
+const keys={};let touchLast=null;
+const lerp=(a,b,u)=>a+(b-a)*u;
+function corr(){const portrait=W<H;return{cx:W/2,rw:portrait?W*.36:Math.min(W*.2,H*.4),hy:H*.07,sy:H*.86}}
+/* close-follow camera: lower horizon, ship nearer the middle of the screen, road a little wider. cam 0..1 comes from the core */
+function corrCam(cam){const c=corr();return{cx:c.cx,rw:c.rw*(1+.25*cam),hy:lerp(c.hy,H*.12,cam),sy:lerp(c.sy,H*.9,cam)}}
+function pressNow(){if(run&&clock){roller.press(clock());RES.press(run,clock())}}
+const setX=e=>{if(run&&!BOT){const c=corr();run.target.x=clamp((e.clientX-c.cx)/c.rw)}};
+cv.addEventListener('pointermove',setX);
+cv.addEventListener('pointerdown',e=>{setX(e);if(e.pointerType!=='touch')pressNow()});
+$('pulse').addEventListener('pointerdown',e=>{e.stopPropagation();pressNow()});
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(!e.repeat)pressNow()}keys[e.code]=1});
+addEventListener('keyup',e=>keys[e.code]=0);
+const clamp=v=>Math.max(-1,Math.min(1,v));
+
+/* ---------- menu: songs (lock chain), energy, upgrades, ship builder, save ---------- */
+function renderTop(){$('nrg').textContent=save.energy}
+function renderSongs(){
+  $('songs').innerHTML='';
+  WORLDS.forEach(([id,name])=>{
+    const unlocked=save.songs[id].unlocked, b=document.createElement('button');
+    b.textContent=(unlocked?'':'🔒 ')+name+(save.songs[id].full?' ★':'');
+    b.dataset.id=id;b.disabled=!unlocked;if(id===world)b.className='sel';
+    b.onclick=()=>{if(!save.songs[id].unlocked)return;world=id;renderSongs()};
+    $('songs').appendChild(b);
+  });
+}
+function renderUpgrades(){
+  const el=$('upgList');el.innerHTML='';
+  Object.keys(RESPROG.UPGRADES).forEach(key=>{
+    const u=RESPROG.UPGRADES[key],lvl=save.upgrades[key],maxed=lvl>=RESPROG.MAX_LEVEL,cost=RESPROG.upgradeCost(lvl);
+    const row=document.createElement('div');
+    const info=document.createElement('div');info.innerHTML=`<b>${u.label}</b> Lv.${lvl}/${RESPROG.MAX_LEVEL}<br><small>${u.desc}</small>`;
+    const b=document.createElement('button');b.textContent=maxed?'MAX':('Buy ('+cost+')');b.disabled=maxed||save.energy<cost;
+    b.onclick=()=>{if(RESPROG.buyUpgrade(save,key)){RESPROG.saveSave(save);renderTop();renderUpgrades()}};
+    row.appendChild(info);row.appendChild(b);el.appendChild(row);
+  });
+}
+function renderBuilder(){
+  const el=$('bldList');el.innerHTML='';
+  RESPROG.SLOTS.forEach(slot=>{
+    const row=document.createElement('div');
+    const label=document.createElement('div');label.innerHTML=`<b>${slot}</b>`;
+    const sel=document.createElement('select');
+    RESPROG.SHIPS.forEach(ship=>{
+      if(!save.parts.owned.includes(ship+':'+slot))return;
+      const o=document.createElement('option');o.value=ship;o.textContent=ship.toUpperCase();
+      if(save.parts.equipped[slot]===ship+':'+slot)o.selected=true;
+      sel.appendChild(o);
+    });
+    sel.onchange=()=>{RESPROG.equipPart(save,slot,sel.value);RESPROG.saveSave(save);
+      if(RES3D_ON)RES3D.buildShip(save.parts.equipped,false).catch(()=>{})};
+    const sw=document.createElement('span');sw.className='swatch';
+    const setSw=()=>sw.style.background=SHIP_COLOR[sel.value]||'#888';setSw();sel.addEventListener('change',setSw);
+    label.prepend(sw);row.appendChild(label);row.appendChild(sel);el.appendChild(row);
+  });
+}
+$('openUpg').onclick=()=>{renderUpgrades();$('menu').classList.add('hide');$('upg').classList.remove('hide')};
+$('upgBack').onclick=()=>{$('upg').classList.add('hide');$('menu').classList.remove('hide')};
+$('openBld').onclick=()=>{renderBuilder();$('menu').classList.add('hide');$('bld').classList.remove('hide')};
+$('bldBack').onclick=()=>{$('bld').classList.add('hide');$('menu').classList.remove('hide')};
+$('openSave').onclick=()=>{$('svCode').value='';$('menu').classList.add('hide');$('sv').classList.remove('hide')};
+$('svBack').onclick=()=>{$('sv').classList.add('hide');$('menu').classList.remove('hide')};
+$('svExport').onclick=()=>{const c=RESPROG.exportCode(save);if(c){$('svCode').value=c;$('svCode').select();try{document.execCommand('copy')}catch(e){}}};
+$('svImport').onclick=()=>{const s=RESPROG.importCode($('svCode').value);if(s){save=s;renderTop();renderSongs();syncGates();$('msg').textContent='Save loaded.';if(RES3D_ON)RES3D.buildShip(save.parts.equipped,false).catch(()=>{})}else $('msg').textContent='That code is not a valid save.'};
+
+/* ---------- menu ---------- */
+$('cal').value=save.calibrationMs||0;
+renderTop();renderSongs();syncGates();
+$('go').onclick=()=>begin().catch(e=>{showErr(e);$('msg').textContent='Could not start: '+e.message});
+$('again').onclick=()=>{$('res').classList.add('hide');$('menu').classList.remove('hide');state='menu';document.body.classList.remove('play');renderTop();renderSongs()};
+log('menu ok');
+
+async function getJSON(u){const r=await fetch(u);const x=await r.text();try{return JSON.parse(x)}catch(e){throw new Error('Cannot load '+new URL(u,location.href).href+' (HTTP '+r.status+'): not JSON. Is the file deployed there?')}}
+async function begin(){
+  const ctx0=ensureAudioCtx();   // must happen before any await — see note above the Audio3 class
+  if(!save.songs[world].unlocked){$('msg').textContent='That song is locked.';return}
+  $('msg').textContent='Loading…';
+  cm=await getJSON(`cuemaps/${world}.json`);man=(await getJSON('audio/manifest.json'))[world];
+  save.calibrationMs=+$('cal').value||0;RESPROG.saveSave(save);
+  const opt=Object.assign(RESPROG.cfgFromSave(save),{});
+  run=RES.createRun(cm,$('tier').value,opt);
+  ghostPath=save.songs[world].ghost;ghostSamples=[];
+  mom=CINE.plan(cm,$('tier').value).moments;const ce=CINE.check(cm,$('tier').value,mom);if(ce.length)console.warn('cinematics rule violations',ce);
+  bot=BOT?RES.makeBot(run,0.9,3):null;hollowUntil=0;burst=0;
+  if(!FORCE2D){
+    await res3dInit.catch(()=>{});
+    if(!RES3D_ON){$('msg').textContent='3D is not available on this device/browser, so the game cannot start.';return}
+    RES3D.setWorld(cm,$('tier').value);   // curve + beat grid for this song (D-23)
+    RES3D.buildShip(save.parts.equipped,false).catch(()=>{});
+    if(ghostPath)RES3D.buildShip(save.parts.equipped,true).catch(()=>{});
+  }
+  roller.reset();if(wallFx){wallFx.dispose();wallFx=null}
+  if(RES3D_ON&&window.ENERGYWALL){
+    if(typeof RES3D.fxAdapter==='function'){try{wallFx=ENERGYWALL.create(THREE,RES3D.fxAdapter(),{quality:RES3D.profile==='lite'?'lite':'hd'});log('wall fx ok')}catch(e){console.warn('wall fx failed',e);log('wall fx FAILED (game continues without it)')}}
+    else log('wall fx off: RES3D.fxAdapter() missing in render3d.js')
+  }
+  let silent=false;
+  try{aud=new Audio3(world,man,man.musicStart,ctx0);await aud.start();clock=()=>aud.now()}
+  catch(e){silent=true;aud=null;$('msg').textContent='Audio unavailable ('+e.message+'): playing silent.';const t0=performance.now()+300;clock=()=>man.musicStart+(performance.now()-t0)/1000}
+  lvl=run.ladder.level;failT=null;lastLvl=-1;if(aud&&aud.ok)aud.setLevel(lvl);
+  $('menu').classList.add('hide');document.body.classList.add('play');state='play';lastT=clock();$('msg').textContent=silent?$('msg').textContent:'';
+  requestAnimationFrame(frame);
+}
+
+/* ---------- stimulus ladder: visual and audio follow one level 0..4 ---------- */
+const FADE_S=1.5;   // fade to black after game over [TUNE]. Ladder rules (70% per phrase, grace, levels) live in core.js (D-28)
+const OUTRO_S=4;   // last seconds of the track: the ship speeds up and fades into the horizon [TUNE]
+function outroP(t){if(!cm)return 0;const a=cm.duration-OUTRO_S;return t<=a?0:Math.min(1,(t-a)/OUTRO_S)}
+function updateLadder(t){
+  const L=run.ladder;lvl=L.level;
+  if(L.over&&failT===null){failT=t;if(aud&&aud.ok)aud.cut()}
+  if(!L.over&&aud&&aud.ok&&lvl!==lastLvl){aud.setLevel(lvl);lastLvl=lvl}
+}
+/* side parallax: columns outside the lane, more with a higher level (2D test view only) */
+function drawSides(t,c){const a=lvl/4;if(a<=0)return;
+  g.save();g.strokeStyle='#7cf';g.lineWidth=2;
+  for(const s of[-1,1])for(let i=0;i<8;i++){const f=((i/8)+t*(.04+.01*i))%1,
+    x=c.cx+s*c.rw*(1.35+1.6*f),y=c.hy+(c.sy-c.hy)*f,hh=6+f*140*a;
+    g.globalAlpha=a*(0.2+0.6*f);g.beginPath();g.moveTo(x,y);g.lineTo(x,y+hh);g.stroke()}
+  g.restore()}
+
+/* ring wave (D-20 atmosphere): runs in parallel on the drop; never moves the camera (2D test view only) */
+function drawWave(u,c){g.save();g.strokeStyle='#f7a';g.lineWidth=2;
+  for(let k=0;k<3;k++){const v=Math.min(1,Math.max(0,u*1.4-k*.18));if(v<=0)continue;
+    const rx=W*(.15+.55*v),ry=rx*.22;g.globalAlpha=(1-v)*.8;g.beginPath();g.ellipse(c.cx,c.sy,rx,ry,0,0,7);g.stroke()}
+  g.restore()}
+
+/* A pulse that resolves as a hit without a human press (bot, or core-side auto) still gets its barrel roll. */
+function watchPulses(t){
+  for(let i=Math.max(0,(run.next|0)-6);i<run.cues.length;i++){const q=run.cues[i];if(q.t>t+.3)break;
+    if(q.type!=='pulse')continue;const st=q.state||'pending';
+    if(q._seen!==st){const was=q._seen;q._seen=st;
+      if(was&&st!=='miss'&&st!=='pending'&&t-roller.lastPress>.25)roller.press(t)}}
+}
+/* ---------- frame ---------- */
+function frame(now){
+  if(state!=='play')return;
+  const t=clock();const dt=Math.min(0.25,Math.max(0,t-lastT));lastT=t;lastDt=dt;
+  if(keys.KeyA||keys.ArrowLeft)run.target.x=clamp(run.target.x-dt*3.5);if(keys.KeyD||keys.ArrowRight)run.target.x=clamp(run.target.x+dt*3.5);
+  if(bot)bot(t);
+  RES.step(run,t,dt);
+  watchPulses(t);roller.update(dt);
+  ghostSamples.push([t,run.ship.x]);
+  for(const e of run.events.splice(0)){
+    if(e.type==='miss')flash=Math.max(flash,.5);
+    if(e.type==='hollow'){flash=1;if(aud&&aud.ok)aud.hollow(e.until)}
+    if(e.type==='shield')burst=Math.max(burst,.75);
+    if(e.type==='land')burst=1;
+    if(e.type==='flip')burst=Math.max(burst,.55);
+  }
+  if(aud&&aud.ok)aud.tick();
+  flash=Math.max(0,flash-dt*3);burst=Math.max(0,burst-dt*2.5);
+  updateLadder(t);
+  draw(t);
+  if(failT!==null){const f=Math.min(1,(t-failT)/FADE_S);g.fillStyle=`rgba(0,0,0,${f})`;g.fillRect(0,0,W,H);if(f>=1)return finish()}
+  if(t>cm.duration+0.5||(t>cm.duration-0.2&&run.phr.every(p=>p.done)))return finish();
+  requestAnimationFrame(frame);
+}
+function finish(){
+  state='res';document.body.classList.remove('play');if(aud)aud.fade();if(wallFx)wallFx.reset();
+  const r=RES.result(run);window.RES_LAST=r;
+  const ghost=RESPROG.compactGhost(ghostSamples);
+  const rep=RESPROG.applyRunResult(save,world,r,ghost);
+  RESPROG.saveSave(save);
+  $('rt').textContent=r.full?'FULL RESONANCE':'Heard '+r.heard+' / '+r.phrases+' phrases';
+  const lines=[`+${rep.earned} Energy (total ${save.energy})`+(r.pure?' · Pure':r.shieldsUsed?' · '+r.shieldsUsed+' shield(s) used':''),
+    `Perfect ${r.stats.perfect} · Good ${r.stats.good} · Miss ${r.stats.miss} · Best combo ${r.stats.max}`];
+  rep.unlocks.forEach(u=>lines.push(u.type==='song'?`🔓 ${NAME[u.world]} unlocked!`:`🚀 ${u.ship.toUpperCase()} ship parts unlocked!`));
+  $('rs').innerHTML=lines.join('<br>');
+  renderTop();renderSongs();syncGates();
+  $('res').classList.remove('hide');
+}
+
+/* ---------- tiny 3D ship: pitch loop / barrel roll, seen from behind and above (2D test view only) ---------- */
+const SV={N:[0,0,1.7],L:[-1.15,0,-1],R:[1.15,0,-1],C:[0,0,-.55],T:[0,.5,-.75],B:[0,-.28,-.7],E:[0,0,-1.05]};
+const SF=[['N','L','T',1],['N','T','R',1],['T','L','C',1],['T','C','R',1],['N','B','L',0],['N','R','B',0],['B','C','L',0],['B','R','C',0]];
+function drawShip(X,Y,S,pitch,roll,alpha){
+  alpha=alpha==null?1:alpha;
+  const tilt=.5,cp=Math.cos(pitch+tilt),sp=Math.sin(pitch+tilt),cr=Math.cos(roll),sr=Math.sin(roll),D=7,tv={};
+  for(const k in SV){const[x,y,z]=SV[k];const x1=x*cr-y*sr,y1=x*sr+y*cr;tv[k]=[x1,y1*cp+z*sp,-y1*sp+z*cp]}
+  const pr=v=>{const s=D/(v[2]+D);return[X+v[0]*s*S,Y-v[1]*s*S]};
+  const L=[.35,.75,-.55],ll=Math.hypot(...L);
+  const faces=SF.map(f=>{const a=tv[f[0]],b=tv[f[1]],c=tv[f[2]];
+    let n=[(b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1]),(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]),(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])];
+    const m=Math.hypot(...n)||1,ct=[(a[0]+b[0]+c[0])/3,(a[1]+b[1]+c[1])/3,(a[2]+b[2]+c[2])/3];
+    n=n.map(v=>v/m);if(n[0]*ct[0]+n[1]*ct[1]+n[2]*ct[2]<0)n=n.map(v=>-v);   // outward
+    return{f,n,z:ct[2]}}).filter(q=>q.n[2]<.05).sort((p,q)=>q.z-p.z);
+  g.lineJoin='round';g.save();g.globalAlpha=alpha;
+  for(const q of faces){const br=.3+.7*Math.max(0,(q.n[0]*L[0]+q.n[1]*L[1]+q.n[2]*L[2])/ll),base=q.f[3]?[215,232,255]:[96,170,225];
+    g.fillStyle=`rgb(${base.map(v=>v*br|0).join(',')})`;g.strokeStyle='rgba(124,204,255,.9)';g.lineWidth=Math.max(1,S*.05);
+    g.beginPath();q.f.slice(0,3).forEach((k,i)=>{const p=pr(tv[k]);i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])});g.closePath();g.fill();g.stroke()}
+  if(tv.E[2]>-.4||true){const e=pr(tv.E);g.save();g.globalCompositeOperation='lighter';g.fillStyle='rgba(124,204,255,.75)';g.beginPath();g.arc(e[0],e[1],S*.26,0,7);g.fill();g.restore()}
+  g.restore();
+}
+
+/* ---------- flat 2D view: TEST SCAFFOLDING ONLY (D-22), reachable with ?2d=1. Not a playable fallback. ---------- */
+/* perspective: screen position is linear in time-to-arrival, so equal time gaps give equal screen gaps */
+const DMAX=1.6, FAR=0.45;   // [TUNE]
+function S(d){return 1-(1-FAR)*Math.min(Math.max(d,0),DMAX)/DMAX}
+function P(c,d,x){const dd=Math.min(Math.max(d,0),DMAX);const s=S(dd),y=c.sy-(c.sy-c.hy)*(dd/DMAX);return{x:c.cx+x*c.rw*s,y,s}}
+function draw2D(t,cam,cp,op,gp){
+  g.fillStyle='#0b0d12';g.fillRect(0,0,W,H);
+  const c=corrCam(cam);c.cx+=cp.yaw*W;
+  g.save();g.translate(W/2,H/2);g.rotate(-Math.sin(run.roll)*.06*cam+cp.roll);g.translate(-W/2,-H/2);   // slight bank during barrel rolls
+  drawSides(t,c);if(cp.wave)drawWave(cp.wave.u,c);
+  // road: from the lane top (far) to the ship line (near)
+  const far=P(c,DMAX,0),near={s:1,y:c.sy};
+  g.fillStyle='#1b2030';g.beginPath();g.moveTo(c.cx-c.rw*far.s,far.y);g.lineTo(c.cx+c.rw*far.s,far.y);g.lineTo(c.cx+c.rw*near.s,near.y);g.lineTo(c.cx-c.rw*near.s,near.y);g.fill();
+  g.strokeStyle='#5a6688';g.lineWidth=2;g.beginPath();g.moveTo(c.cx-c.rw*far.s,far.y);g.lineTo(c.cx-c.rw*near.s,near.y);g.moveTo(c.cx+c.rw*far.s,far.y);g.lineTo(c.cx+c.rw*near.s,near.y);g.stroke();
+  // beat lines
+  const per=60/cm.bpm;g.strokeStyle='#2e3650';g.lineWidth=1;
+  for(let i=-1;i<12;i++){const tb=Math.ceil((t-cm.beatOffset)/per+i)*per+cm.beatOffset,d=(tb-t)/LOOK;if(d<-0.12||d>1.6)continue;
+    const l=P(c,d,-1),r=P(c,d,1);g.beginPath();g.moveTo(l.x,l.y);g.lineTo(r.x,r.y);g.stroke()}
+  // speed streaks from the vanishing point while the camera is close
+  const sk=Math.max(cam,op);
+  if(sk>.01){g.strokeStyle='#7cf';g.lineWidth=1.5;
+    for(let i=0;i<36;i++){const a=(i*2.399)%6.283,f=((i*.173)+t*1.6)%1,r0=H*.05+f*f*W*.7,r1=r0+(20+f*160)*sk;
+      g.globalAlpha=sk*.35*f;g.beginPath();g.moveTo(c.cx+Math.cos(a)*r0,c.hy+Math.sin(a)*r0*.55);g.lineTo(c.cx+Math.cos(a)*r1,c.hy+Math.sin(a)*r1*.55);g.stroke()}
+    g.globalAlpha=1}
+  // cues lying on the road
+  const cues=run.cues;
+  for(let i=Math.max(0,run.next-8);i<cues.length;i++){
+    const q=cues[i],d=(q.t-t)/LOOK;if(d>1.6)break;if(d<-0.2)continue;
+    g.globalAlpha=Math.max(0,d<0?1+d*5:1);
+    const col=q.state==='perfect'?'#8f8':q.state==='good'?'#fd6':q.state==='miss'?'#f55':'#e6e9f2';
+    g.strokeStyle=col;g.fillStyle=col;g.lineWidth=Math.max(1,3.5*P(c,Math.max(d,0),0).s);
+    if(q.type==='ring'){const p=P(c,Math.max(d,0)*1,q.x),rx=run.cfg.span*c.rw*p.s;g.beginPath();g.ellipse(p.x,p.y,rx,rx*0.35,0,0,7);g.stroke();
+      if(q.state==='pending'){g.globalAlpha*=.25;g.fill()}}
+    else{const l=P(c,Math.max(d,0),-1),r=P(c,Math.max(d,0),1);g.save();g.strokeStyle=q.state==='miss'?'#f55':q.state==='pending'?'#ff7a2a':'#8f8';g.lineWidth=Math.max(2,7*l.s);g.setLineDash([10*l.s,6*l.s]);g.beginPath();g.moveTo(l.x,l.y);g.lineTo(r.x,r.y);g.stroke();g.restore()}   /* energy wall (2D test view) */
+  }
+  g.globalAlpha=1;
+  // flip / landing burst on the road
+  if(burst>0){const b=P(c,0,run.ship.x),sc2=1+cam*1.6;g.strokeStyle=`rgba(255,255,255,${burst})`;g.lineWidth=3;g.beginPath();g.ellipse(b.x,b.y+6,(30+(1-burst)*120)*sc2,(30+(1-burst)*120)*sc2*.3,0,0,7);g.stroke()}
+  // ghost: translucent ship at the best run's position for this moment (Game Sheet §8: "a live difference")
+  if(gp){const gx=RESPROG.ghostX(gp,t);if(gx!=null){const pt=P(c,0,gx);drawShip(pt.x,pt.y-10,11,0,0,.3)}}
+  // ship: bigger and nearer while the camera is close, hops off the road during each flip
+  const ease=op*op*(3-2*op);   // 0..1, smooth
+  const sh0=P(c,0,run.ship.x), sh={x:sh0.x,y:lerp(sh0.y,c.hy+6,ease)};
+  const SZ=14*(1+2.4*cam)*(1-.6*ease), hop=run.lift*H*(.10+.08*cam)*(1-op);
+  g.fillStyle=`rgba(255,255,255,${(.14*(1-run.lift*.5))*(1-op)})`;g.beginPath();g.ellipse(sh.x,sh.y+6,18*SZ/14*(1-run.lift*.35),5*SZ/14,0,0,7);g.fill();
+  g.save();g.globalAlpha=1-ease;drawShip(sh.x,sh.y-SZ*.7-hop,SZ,run.pitch,run.roll);g.restore();
+  g.restore();
+}
+function draw(t){
+  g.clearRect(0,0,W,H);
+  const cam=run.cam,cp=CINE.pose(mom,t),op=outroP(t);
+  const gp=showGhost?ghostPath:null, gx=gp?RESPROG.ghostX(gp,t):null;
+  /* the barrel roll rides on run.roll for the duration of the render only; core state is restored right after */
+  const roll0=run.roll;run.roll=roll0+roller.angle;
+  try{
+    if(wallFx)wallFx.update({run,t,dt:lastDt,rolling:roller.rolling,rollAngle:roller.angle});
+    if(RES3D_ON)RES3D.render({run,cm,t,cp,cam,op,dt:lastDt,ghostPath:gp});
+    else draw2D(t,cam,cp,op,gp);
+  }finally{run.roll=roll0}
+
+  g.fillStyle='#d7dbe6';g.textAlign='left';g.font='13px system-ui';
+  const lead=cm.startMark-t;g.fillText(`${cm.title}  ${t<cm.startMark?'lead-in '+lead.toFixed(1)+'s':fmt(t-cm.startMark)}`,12,34);
+  g.fillText(`combo ${run.stats.combo}  miss ${run.stats.miss}${run.shields?'  shields '+run.shields:''}`,12,52);
+  if(gx!=null)g.fillText(`ghost Δx ${(run.ship.x-gx).toFixed(2)}`,12,70);
+  if(flash>0){g.fillStyle=`rgba(255,60,60,${flash*.25})`;g.fillRect(0,0,W,H)}
+  vinyl(t);
+}
+const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function vinyl(t){
+  const R=42,cx=14+R+6,cy=H-Math.max(14,12)-R-4,n=run.phr.length;
+  g.save();g.translate(cx,cy);g.rotate(t*3.4);
+  g.fillStyle='#14171f';g.beginPath();g.arc(0,0,R,0,7);g.fill();
+  for(let i=0;i<n;i++){const p=run.phr[i],a0=i/n*6.2832-1.5708,a1=(i+1)/n*6.2832-1.5708-0.02;
+    g.strokeStyle=!p.done&&!p.hollow?(t>=p.t0?'#7cf':'#3a4258'):!p.hollow?(p.shielded?'#fd6':'#7cf'):'#6a2030';
+    if(!p.done&&!p.hollow&&t<p.t0)g.strokeStyle='#2a3040';
+    g.lineWidth=5;g.beginPath();g.arc(0,0,R-4,a0,a1);g.stroke()}
+  g.fillStyle='#f7a';g.beginPath();g.arc(0,0,10,0,7);g.fill();g.fillStyle='#fff';g.fillRect(12,-1,3,3);g.restore();
+}
+window.RES_DEBUG={get run(){return run},get t(){return clock&&clock()},get save(){return save},get res3d(){return RES3D_ON},get gfx(){return RES3D_ON?RES3D.debug():null}};
+</script></body></html>
