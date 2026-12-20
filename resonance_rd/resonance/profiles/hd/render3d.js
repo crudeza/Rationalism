@@ -32,20 +32,20 @@
   const HOVER_SHIP = 0.65, HOVER_GHOST = 0.4;
   const GHOST_ALPHA = 0.16, GHOST_SCALE = 0.5;
   const TWO_PI = Math.PI * 2;
-  const FOG_COL = 0x0b0d12;
+  const FOG_COL = 0x0a1024;
 
   /* ---- scenery director tables ([TUNE] everything; the level themes are a proposal until the owner confirms them) ---- */
   const SIL_KEYS = ['light_creature', 'manta', 'ringed_planet', 'nebula', 'far_colossus', 'far_ring'];
   const SIL_D = 7;   // seconds one fly-by takes; a long silence chains several pieces
   /* x = lateral distance from the road centre, y = height, s = scale, a = max opacity */
   const SILSPEC = {
-    nebula: { x: 110, y: 28, s: 1.0, a: 0.5 }, ringed_planet: { x: 120, y: 46, s: 2.2, a: 1 },
+    nebula: { x: 110, y: 28, s: 1.0, a: 0.5 }, ringed_planet: { x: 125, y: 52, s: 2.8, a: 1 },
     light_creature: { x: 38, y: 20, s: 3.6, a: 1 }, manta: { x: 30, y: 30, s: 2.8, a: 1 },
     far_colossus: { x: 150, y: -30, s: 1.2, a: 1 }, far_ring: { x: 0, y: 95, s: 0.9, a: 1 }
   };
   const FARSPEC = {
     far_spire: { x: 170, y: -80, s: 1.0 }, far_colossus: { x: 150, y: -40, s: 1.1 }, far_ring: { x: 30, y: 110, s: 1.0, spin: 1 },
-    moon: { x: 130, y: 70, s: 1.3, spin: 1 }, ringed_planet: { x: 140, y: 50, s: 2.4, spin: 1 }, nebula: { x: 120, y: 35, s: 1.0 }
+    moon: { x: 130, y: 72, s: 1.6, spin: 1 }, ringed_planet: { x: 150, y: 58, s: 3.0, spin: 1 }, nebula: { x: 120, y: 35, s: 1.0 }
   };
   const THEMES = {
     'cry-me-a-reverb':   { far: ['far_spire', 'far_ring', 'ringed_planet'], land: ['crystal_spire'], holo: ['holo_head', 'holo_wave', 'holo_globe'], neon: ['neon_ring', 'neon_bars', 'neon_arrow'] },
@@ -59,9 +59,9 @@
 
   /* Budgets per profile ([TUNE]). Post-effects (bloom/aberration) are not implemented yet in either. */
   const PROFILES = {
-    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 120, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60, speedN: 150, farN: 16,
+    hd:   { glb: 'hd',   pr: 2,   aa: true,  rows: 120, pylonStep: 0.5, env: true,  spikes: 4, innerRing: true,  maxFps: 60, speedN: 180, farN: 20,
             dir: { far: 3, traffic: 6, manta: 2, fish: 14, holo: true, sky: true, land: true } },
-    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 64, pylonStep: 1.0, env: false, spikes: 2, innerRing: false, speedN: 50, farN: 6,
+    lite: { glb: 'lite', pr: 1.5, aa: false, rows: 64, pylonStep: 1.0, env: false, spikes: 2, innerRing: false, speedN: 70, farN: 8,
             dir: { far: 2, traffic: 3, manta: 1, fish: 6, holo: false, sky: false, land: true } }
   };
   const GATE_STYLES = ['mercury', 'nova'];
@@ -111,6 +111,16 @@
     x.fillStyle = g; x.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(c);
   }
+  /* soft annulus for the glow the gate throws on the road */
+  function ringTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+    const g = x.createRadialGradient(64, 64, 26, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.50, 'rgba(255,255,255,0.04)');
+    g.addColorStop(0.74, 'rgba(255,255,255,0.55)'); g.addColorStop(0.86, 'rgba(255,255,255,0.20)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  }
   function makeEnv(renderer) {
     try {
       if (!THREE.PMREMGenerator) return null;
@@ -127,38 +137,38 @@
   }
 
   /* ---------- gate factories (D-21). Each returns {group, update(o)} with o = {state, alpha, R, t, k, id} ---------- */
-  const PENDING = { mercury: 0xcfe8ff, nova: 0xff9ad5 };
+  const PENDING = { mercury: 0xff4fd8, nova: 0xff9ad5 };
   const STATE_COL = { perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
 
-  function makeMercury(P, env) {
+  function makeMercury(P, env, glow) {
     const group = new THREE.Group(); group.rotation.order = 'YXZ';
-    const mat = (env && P.env)
-      ? new THREE.MeshStandardMaterial({ color: PENDING.mercury, metalness: 1, roughness: 0.1, envMap: env, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 })
-      : new THREE.MeshPhongMaterial({ color: PENDING.mercury, specular: 0xffffff, shininess: 90, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 });
+    /* neon hoop: dark lacquer core, hot magenta emissive, additive halo + sprite glow (the ring around the ship in the target look) */
+        const mat = new THREE.MeshStandardMaterial({ color: 0x160310, metalness: 0.85, roughness: 0.26, envMap: env, flatShading: true, transparent: true, opacity: 0.96, emissive: PENDING.mercury, emissiveIntensity: 1.7 });
     mat.userData.legacy = true;   // gates keep their own look: the cinematic PBR output transform skips them
     // radialSegments 4 = diamond-section tube, tubularSegments 6 = hexagonal frame: all facets, no curves
     const ring = new THREE.Mesh(Gates.mercRing, mat); group.add(ring);
     let inner = null;
     if (P.innerRing) { inner = new THREE.Mesh(Gates.mercInner, mat); group.add(inner); }
-    const paneMat = new THREE.MeshBasicMaterial({ color: PENDING.mercury, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const pane = new THREE.Mesh(Gates.mercPane, paneMat); group.add(pane);
     const addM = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     const outerMat = addM(PENDING.mercury), haloMat = addM(PENDING.mercury), goodMat = addM(0xffffff);
     const outer = new THREE.Mesh(Gates.mercOuter, outerMat), halo = new THREE.Mesh(Gates.mercHalo, haloMat), good = new THREE.Mesh(Gates.mercGood, goodMat);
     group.add(outer); group.add(halo); group.add(good);
+    const sprMat = new THREE.SpriteMaterial({ map: glow, color: PENDING.mercury, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    const spr = new THREE.Sprite(sprMat); spr.scale.set(2.4, 2.4, 1); group.add(spr);
     return {
       group,
       update(o) {
         const col = STATE_COL[o.state] || PENDING.mercury;
-        mat.color.setHex(col); mat.emissive.setHex(col); if (mat.emissiveIntensity !== undefined) mat.emissiveIntensity = 0.28;
-        paneMat.color.setHex(col);
-        mat.opacity = 0.8 * o.alpha; paneMat.opacity = 0.1 * o.alpha;
+        mat.emissive.setHex(col); mat.emissiveIntensity = 1.7;
+        const hdr = new THREE.Color(col).multiplyScalar(1.35);
+        outerMat.color.copy(hdr); haloMat.color.copy(hdr).multiplyScalar(0.65);
+        goodMat.color.setHex(0xffffff).multiplyScalar(1.35); sprMat.color.copy(hdr);
+        mat.opacity = 0.96 * o.alpha; sprMat.opacity = 0.3 * o.alpha;
         const grow = o.state === 'perfect' || o.state === 'good' ? 1 + o.k * 0.9 : o.state === 'miss' ? 1 - o.k * 0.3 : 1 + 0.03 * Math.sin(o.t * 7 + o.id);
         group.scale.setScalar(o.R * grow);
         ring.rotation.z = o.t * 0.5 + o.id; if (inner) inner.rotation.z = -o.t * 0.9;
         good.rotation.z = ring.rotation.z; outer.rotation.z = -o.t * 0.25 + o.id;
-        outerMat.color.setHex(col); haloMat.color.setHex(col); goodMat.color.setHex(col);
-        outerMat.opacity = 0.55 * o.alpha; haloMat.opacity = 0.09 * o.alpha; goodMat.opacity = (0.8 + 0.2 * Math.sin(o.t * 8 + o.id)) * o.alpha;
+        outerMat.opacity = 0.62 * o.alpha; haloMat.opacity = 0.14 * o.alpha; goodMat.opacity = (0.85 + 0.15 * Math.sin(o.t * 8 + o.id)) * o.alpha;
       }
     };
   }
@@ -200,12 +210,12 @@
 
   const Gates = {}; // shared geometries, created once in init()
   function buildGateGeometries(P) {
-    Gates.mercRing = new THREE.TorusGeometry(1, 0.11, 4, 6);
-    Gates.mercInner = new THREE.TorusGeometry(0.7, 0.04, 4, 6);
-    Gates.mercPane = new THREE.CircleGeometry(0.96, 6);
-    Gates.mercOuter = new THREE.TorusGeometry(DECOR, 0.05, 4, 6);     // decorative: the old, bigger look (1 / HIT_CORE)
-    Gates.mercHalo = new THREE.RingGeometry(1.0, DECOR, 6);
-    Gates.mercGood = new THREE.TorusGeometry(1, 0.035, 4, 6);         // the real Good zone, drawn as a bright inner ring
+    Gates.mercRing = new THREE.TorusGeometry(1, 0.085, 8, 64);
+    Gates.mercInner = new THREE.TorusGeometry(0.7, 0.032, 8, 64);
+    Gates.mercPane = new THREE.CircleGeometry(0.96, 64);
+    Gates.mercOuter = new THREE.TorusGeometry(DECOR, 0.04, 8, 64);      // decorative: the old, bigger look (1 / HIT_CORE)
+    Gates.mercHalo = new THREE.RingGeometry(1.0, DECOR, 64);
+    Gates.mercGood = new THREE.TorusGeometry(1, 0.035, 8, 64);         // the real Good zone, drawn as a bright inner ring
     Gates.novaOuter = new THREE.TorusGeometry(DECOR, 0.03, 4, 4);
     Gates.novaGood = new THREE.TorusGeometry(1, 0.022, 4, 4);
     Gates.novaRing = new THREE.TorusGeometry(1, 0.045, 4, 4);
@@ -249,13 +259,14 @@
       this._pr = Math.min(P.pr, window.devicePixelRatio || 1);
       this.renderer.setPixelRatio(this._pr);
       this.scene = new THREE.Scene();
-      this.scene.fog = new THREE.Fog(FOG_COL, 70, 190);
+      this.scene.fog = new THREE.Fog(FOG_COL, 60, 230);
       this.camera = new THREE.PerspectiveCamera(58, innerWidth / Math.max(1, innerHeight), 0.1, 900);
       this.scene.add(new THREE.HemisphereLight(0x8fb8ff, 0x100818, 0.9));
       const sun = new THREE.DirectionalLight(0xbfe0ff, 1.1); sun.position.set(-8, 14, 6); this.scene.add(sun);
 
       buildGateGeometries(P);
       this.glow = glowTexture();
+      this._ringTex = ringTexture();
       this.envMap = P.env ? makeEnv(this.renderer) : null;
       /* cinematic finish (profiles/hd/cinematic.js): optional, isolated; any failure falls back to the plain render */
       this._cine = null;
@@ -380,18 +391,21 @@
       geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(N * 2 * 2), 2));
       this._ribbon = new THREE.Mesh(geo, new THREE.ShaderMaterial({
         transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false,
-        uniforms: { uT: { value: 0 }, uCol: { value: new THREE.Color(0x55ccff) } },
+        uniforms: { uT: { value: 0 }, uCol: { value: new THREE.Color(0x6fe8ff) } },
         vertexShader: 'varying vec2 vUv; varying float vD; void main(){ vUv=uv; vec4 mv=modelViewMatrix*vec4(position,1.); vD=-mv.z; gl_Position=projectionMatrix*mv; }',
-        /* energy-field road: translucent, tile grid as glowing lines (width grows with distance to avoid aliasing), bright shoulders,
-           a slow pulse travelling forward. uv is in tile units anchored to song time, so the grid scrolls exactly with the road. */
+        /* wet energy-field road: major + minor grid, bright shoulders, a travelling pulse and a broad grazing sheen */
         fragmentShader: 'varying vec2 vUv; varying float vD; uniform float uT; uniform vec3 uCol;' +
-          'void main(){ vec2 g=vec2(vUv.x*2.,vUv.y*2.); vec2 e=abs(fract(g-.5)-.5);' +
-          ' float w=.035+vD*.0014; float line=1.-smoothstep(0.,w,min(e.x,e.y));' +
-          ' float lf=1.-smoothstep(60.,200.,vD); float ff=1.-smoothstep(220.,520.,vD);' +
-          ' float ex=min(vUv.x,2.-vUv.x); float edge=exp(-ex*10.);' +
+          'void main(){ vec2 g=vUv*2.; vec2 e=abs(fract(g-.5)-.5);' +
+          ' float w=.026+vD*.0015; float major=1.-smoothstep(0.,w,min(e.x,e.y));' +
+          ' vec2 g2=vUv*8.; vec2 e2=abs(fract(g2-.5)-.5); float minor=1.-smoothstep(0.,w*1.6,min(e2.x,e2.y));' +
+          ' float lf=1.-smoothstep(60.,240.,vD); float ff=1.-smoothstep(240.,560.,vD);' +
+          ' float ex=min(vUv.x,2.-vUv.x); float edge=exp(-ex*8.5);' +
           ' float pulse=.5+.5*sin(g.y*.7-uT*3.);' +
-          ' float a=(.03+.03*pulse)*ff+line*lf*(.26+.2*pulse)+edge*.5*(.35+.65*ff);' +
-          ' gl_FragColor=vec4(uCol,clamp(a,0.,1.)); }'
+          ' float wet=.5+.5*sin(vUv.y*1.7+sin(vUv.x*6.)*1.4+uT*.35);' +
+          ' float sheen=smoothstep(0.,1.,vD/300.)*(.015+.022*wet);' +
+          ' float a=(.010+.010*pulse)*ff+major*lf*(.33+.14*pulse)+minor*lf*.04+edge*.42*(.45+.55*ff)+sheen;' +
+          ' vec3 col=mix(uCol,vec3(1.),major*.12+edge*.10);' +
+          ' gl_FragColor=vec4(col,clamp(a,0.,1.)); }'
       }));
       this._ribbon.frustumCulled = false; this.roadGroup.add(this._ribbon);
       const edge = c => new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.55, fog: false });
@@ -409,8 +423,23 @@
       for (let i = 0; i < per; i++) for (let s = 0; s < 2; s++) { const m = new THREE.Mesh(pg, pm[s]); m.visible = false; this.roadGroup.add(m); this._pylons.push({ m, side: s ? 1 : -1 }); }
       this._pylonStep = P.pylonStep;
       // dark towers of uneven height on both shoulders, light caps (Skydreams look), anchored to song time
-      this._towerStep = P.pylonStep * 2; this._towers = [];
-      const tg = new THREE.BoxGeometry(2.2, 1, 2.2), side = new THREE.MeshBasicMaterial({ color: 0x10183a }), cap = new THREE.MeshBasicMaterial({ color: 0x8f9bff });
+      this._towerStep = P.pylonStep * 1.15; this._towers = [];
+      /* lite never loads the tower kit: these boxes are the lite skyline, so give them a cheap canvas window map
+         (one 64x128 texture: dark slate panes, a few warm/cool lit windows) instead of a flat colour */
+      const tg = new THREE.BoxGeometry(2.2, 1, 2.2);
+      const winTex = (() => {
+        const c = document.createElement('canvas'); c.width = 64; c.height = 128; const x = c.getContext('2d'); let sd = 77;
+        const rr = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+        x.fillStyle = '#0a1022'; x.fillRect(0, 0, 64, 128);
+        for (let row = 0; row < 16; row++) for (let col = 0; col < 5; col++) {
+          const q = rr(), lit = q < 0.13;
+          x.fillStyle = lit ? (rr() < 0.58 ? '#ffcf8a' : rr() < 0.5 ? '#bfe4ff' : '#62e6ff') : (rr() < 0.5 ? '#131c38' : '#0e152c');
+          x.fillRect(4 + col * 12, 4 + row * 8, 8, 4);
+        }
+        const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        return t;
+      })();
+      const side = new THREE.MeshBasicMaterial({ color: 0xffffff, map: winTex }), cap = new THREE.MeshBasicMaterial({ color: 0x2a355f });
       const tn = Math.ceil((T_AHEAD + T_BACK) / this._towerStep) + 2;
       for (let i = 0; i < tn * 2; i++) { const m = new THREE.Mesh(tg, [side, side, cap, side, side, side]); m.visible = false; this.roadGroup.add(m); this._towers.push(m); }
       this._buildSpeed(P);
@@ -422,15 +451,15 @@
     _buildSpeed(P) {
       const n = this._sN = P.speedN, f = this._fN = P.farN, r = rng(1234567);
       this._sp = { bx: new Float32Array(n), by: new Float32Array(n), ph: new Float32Array(n), m: new Float32Array(n), L: new Float32Array(n), c: new Float32Array(n) };
-      for (let i = 0; i < n; i++) { const s = r() < 0.5 ? -1 : 1; this._sp.bx[i] = s * (ROAD_HALF_W + 4 + r() * 70); this._sp.by[i] = -4 + r() * 38; this._sp.ph[i] = r() * 260; this._sp.m[i] = 1.7 + r() * 1.3; this._sp.L[i] = 8 + r() * 30; this._sp.c[i] = r() < 0.5 ? 0 : 1; }
+      for (let i = 0; i < n; i++) { const s = r() < 0.5 ? -1 : 1; this._sp.bx[i] = s * (ROAD_HALF_W + 4 + r() * 70); this._sp.by[i] = -6 + r() * 64; this._sp.ph[i] = r() * 260; this._sp.m[i] = 1.7 + r() * 1.3; this._sp.L[i] = 10 + r() * 50; this._sp.c[i] = r() < 0.5 ? 0 : 1; }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
       this._streaks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       this._streaks.frustumCulled = false; this.roadGroup.add(this._streaks);
       const side = new THREE.MeshBasicMaterial({ color: 0x0a1226 }), cap = new THREE.MeshBasicMaterial({ color: 0x3a4a9a }), bg = new THREE.BoxGeometry(1, 1, 1);
       this._far = [];
       for (let i = 0; i < f; i++) { const m = new THREE.Mesh(bg, [side, side, cap, side, side, side]), s = i % 2 ? 1 : -1;
-        const w = 6 + r() * 10, h = 40 + r() * 70; m.scale.set(w, h, w); this.roadGroup.add(m);
-        this._far.push({ m, bx: s * (45 + r() * 70), h, ph: r() * 260, k: 1.8 + r() * 0.4 }); }
+        const w = 7 + r() * 12, h = 45 + r() * 80; m.scale.set(w, h, w); this.roadGroup.add(m);
+        this._far.push({ m, bx: s * (50 + r() * 80), h, ph: r() * 260, k: 1.8 + r() * 0.4 }); }
     },
     _updateSpeed(t) {
       const sp = this._sp, n = this._sN, R = 260, Z = Z_PER_S, c = this._tmp, b = this._base;
@@ -438,7 +467,7 @@
       for (let i = 0; i < n; i++) {
         const q = sp.m[i], z = -240 + (((sp.ph[i] + t * Z * q) % R) + R) % R, len = sp.L[i] * q;
         this._c(t + Math.max(0, -z) / Z, c); const ox = (c.x - b.x) * 0.6, oy = (c.y - b.y) * 0.6;
-        const x = sp.bx[i] + ox, y = sp.by[i] + oy, f = Math.min(1, (240 + z) / 50) * Math.min(1, (20 - z) / 25), k = f * 0.8, j = i * 6;
+        const x = sp.bx[i] + ox, y = sp.by[i] + oy, f = Math.min(1, (240 + z) / 50) * Math.min(1, (20 - z) / 25), k = f * 0.85, j = i * 6;
         pa[j] = x; pa[j + 1] = y; pa[j + 2] = z; pa[j + 3] = x; pa[j + 4] = y; pa[j + 5] = z - len;
         ca[j] = sp.c[i] ? 0.45 * k : 0.9 * k; ca[j + 1] = sp.c[i] ? 0.8 * k : 0.45 * k; ca[j + 2] = sp.c[i] ? 1.0 * k : 0.8 * k; ca[j + 3] = ca[j + 4] = ca[j + 5] = 0;
       }
@@ -498,8 +527,8 @@
       for (let k = Math.ceil((t - T_BACK) / ts); k * ts < t + T_AHEAD; k++) {
         const tau = k * ts; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
         for (let s = 0; s < 2 && ti < this._towers.length; s++, ti++) {
-          const m = this._towers[ti], top = 1.5 + h01(k * 2 + s) * 10, bot = 14, H = top + bot, sd = s ? 1 : -1;
-          m.visible = true; m.scale.set(1, H, 1); m.position.set(rx + sd * (W + 2.6 + h01(k * 3 + s + 7) * 3), ry - bot + H / 2, z);
+          const m = this._towers[ti], top = 8 + h01(k * 2 + s) * 24, bot = 18, H = top + bot, sd = s ? 1 : -1;
+          m.visible = true; m.scale.set(1, H, 1); m.position.set(rx + sd * (W + 3.0 + h01(k * 3 + s + 7) * 4.5), ry - bot + H / 2, z);
         }
       }
       for (; ti < this._towers.length; ti++) this._towers[ti].visible = false;
@@ -673,15 +702,15 @@
     _gate() {
       let g = this._gates.find(x => !x.inUse);
       if (!g) {
-        const inst = this.gateStyle === 'nova' ? makeNova(PROFILES[this.profile], this.glow) : makeMercury(PROFILES[this.profile], this.envMap);
+        const inst = this.gateStyle === 'nova' ? makeNova(PROFILES[this.profile], this.glow) : makeMercury(PROFILES[this.profile], this.envMap, this.glow);
         this.cueGroup.add(inst.group); g = { inst, inUse: false, id: this._gates.length }; this._gates.push(g);
       }
       g.inUse = true; g.inst.group.visible = true; return g;
     },
     _pad(state) {
-      const COL = { pending: 0x9fb4e8, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
+      const COL = { pending: 0xff5ad6, perfect: 0x88ff88, good: 0xffdd66, miss: 0xff5555 };
       let p = this._pads.find(x => !x.inUse);
-      if (!p) { const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); this.cueGroup.add(mesh); p = { mesh, inUse: false }; this._pads.push(p); }
+      if (!p) { const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this._ringTex, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); this.cueGroup.add(mesh); p = { mesh, inUse: false }; this._pads.push(p); }
       p.inUse = true; p.mesh.visible = true; p.mesh.material.color.setHex(COL[state] || COL.pending); return p.mesh;
     },
     _pulse(state) {
@@ -729,12 +758,12 @@
       } else this.ghostGroup.visible = false;
 
       // chase camera. It also leans a little into the road ahead (D-23), capped so cues never leave the frame.
-      const base = this.portrait ? { dist: 21, height: 6.6 } : { dist: 14, height: 4.6 };
+      const base = this.portrait ? { dist: 21, height: 6.2 } : { dist: 15, height: 4.2 };
       const dist = base.dist - 6 * cam, height = base.height - 1.2 * cam;
       const la = this._c(t + 0.9, this._tmp), lx = Math.max(-5, Math.min(5, (la.x - this._base.x) * 0.22)), ly = Math.max(-2, Math.min(2, (la.y - this._base.y) * 0.3));
       this.camera.position.set(this.shipGroup.position.x * 0.35 + (cp ? cp.yaw * 10 : 0), height, dist * (1 - 0.3 * (op || 0)));
       this.camera.rotation.z = -run.roll * 0.2 * cam + (cp ? cp.roll : 0);
-      this.camera.lookAt(this.shipGroup.position.x * 0.2 + lx, 1.2 + ly, -18 * (1 - 0.4 * cam));
+      this.camera.lookAt(this.shipGroup.position.x * 0.2 + lx, 1.45 + ly, -18 * (1 - 0.4 * cam));
 
       // cues: z from song time (D-17: linear in time-to-arrival), x/y from the road curve at that time
       this._gates.forEach(g => { g.inUse = false; g.inst.group.visible = false; });
@@ -753,7 +782,7 @@
           const px = rx + q.x * LANE, g = this._gate();
           g.inst.group.position.set(px, ry + HOVER_SHIP + 0.2, z); g.inst.group.rotation.set(pit, yaw, 0);
           g.inst.update({ state: q.state, alpha, R, t, k, id: g.id });
-          const pad = this._pad(q.state); pad.position.set(px, ry + 0.04, z); pad.rotation.set(-Math.PI / 2 + pit, 0, 0); pad.scale.set(2 * R * DECOR, 2.2, 1); pad.material.opacity = 0.22 * alpha;
+          const pad = this._pad(q.state); pad.position.set(px, ry + 0.04, z); pad.rotation.set(-Math.PI / 2 + pit, 0, 0); pad.scale.set(2 * R * DECOR * 1.5, 2 * R * DECOR * 1.5, 1); pad.material.opacity = 0.42 * alpha;
         } else if (!this._wallFx) {   // the old flat bar is replaced by the energy wall (energywall.js)
           const mesh = this._pulse(q.state); mesh.position.set(rx, ry + HOVER_SHIP, z); mesh.rotation.set(pit, yaw, 0); mesh.material.opacity = alpha;
         }
