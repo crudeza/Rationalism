@@ -148,6 +148,35 @@ maps**, and hull/engine/wing/pod surfaces read as flat paint.
 - Verified in game: `?full&bot=1` 1280×720 (desktop), `?full` 1280×720 (second theme), `?lite&bot=1` 430×932 (portrait)
   — 20/20 env pieces, `cineOk: true` on hd, no console errors or warnings (the 8 pre-existing 404 warnings are gone).
 
+## Look pass done (rd-v9, bringing the render closer to the reference)
+Goal: close the biggest visual gaps against the cinematic cyberpunk canyon reference (dark massive towers framing the
+road, wet grid road, huge pink neon gate ring, deep-space sky, large detailed ringed planet). Only `resonance/`
+touched; no contract (material names, tris, manifest keys) changed.
+- **Towers (`tower_01..04.glb`, both profiles):** four authored texture variants replaced the single shared 8×8 tile.
+  `_work/make_tower_tex2.py` builds `TWR_FACADE` (8×8 bays: recessed glass, metal frame, spandrel per floor, CC0
+  `concrete_wall_004` grain/AO/rough on the walls, CC0 `blue_metal_plate` + `metal_plate_03` on the cladding, ~10%
+  lit windows in warm/cool/cyan/pink, segmented vertical neon strips at the tile edges) and `TWR_PLATE` (painted steel
+  panels, seams, rivets, faint vent slots). `hd` 1024² (bc/em/n/orm), `lite` 512² (bc/em/orm); `_work/apply_tower_tex2.py`
+  swaps them through `repack_glb.replace_images`. Tower GLBs 390 KB → 358–362 KB (hd), 29 KB (lite).
+- **Planet (`ringed_planet.glb`, both profiles):** `_work/make_planet_tex.py` paints a warm banded gas giant with a
+  storm oval into the existing `PBR_ENV_RINGED_PLANET_01` base colour (2048×1024 hd / 1024×512 lite, pure procedural,
+  no external source). `ENV_PLANET_RING` is kept as a material name; at runtime `cinematic.js` swaps it for a banded
+  additive pink shader (radial grooves, gaps, dimmer) so the bloom catches it.
+- **`profiles/hd/cinematic.js`:** sky composite (CC0 HDRI + procedural nebula/stars + horizon/ground darkening so the
+  wet road reflects darkness, not a bright horizon band), tower/cladding/ship materials darkened (cladding kept matte
+  so it reads as dark steel, not purple mirror), additive mirrored tower reflections under the road, `far_ring`
+  restyled to a hot-pink landmark ring with a dim hub, traffic convoy amber lights dimmed, bloom 0.5/0.4/1.3, and a
+  final grade pass (vignette, slight chromatic aberration, grain, contrast).
+- **`profiles/hd/render3d.js`:** mercury gates reshaped into round 64-segment neon hoops (no pane), road ribbon with
+  stronger cyan grid + wet sheen and a darker glossy base, denser/taller near towers, longer/higher streak field,
+  fog 60–230, lower camera. In `lite` (no cinematic) the fallback tower boxes get a 64×128 canvas window map
+  (0 bytes on disk) so the mobile skyline is not flat blocks.
+- **QA / gates after rd-v9:** `verify_glbs.py` → 104 GLBs, **0 errors**, 3 accepted warnings (JS files live in
+  `profiles/` by design); geometry was not touched (texture-only swaps + JS), so the `blender-asset-qa` result is
+  inherited from Phase 4. `size_gate.py` → **PASS**: `profiles/hd` 4.24 MB / 20, `profiles/lite` 1.14 MB / 8, sky
+  0.25 MB / 0.80, 3D total 5.38 MB / 28.8, `resonance/` 21.07 MB / 50. Captures `?full&bot=1` (1280×720) and
+  `?lite&bot=1` (430×932): 20/20 env pieces, `cineOk: true` on hd, no console errors.
+
 ## Pipeline (how assets are produced)
 1. Poly Haven downloads land in `_work/sources/` (never committed); only the derived, budgeted pixels ship in `resonance/`.
 2. Ship/env material authoring happens in the owner's live Blender session via `bpy` (`execute_blender_code`):
