@@ -16,7 +16,7 @@
   const qs = (typeof location !== 'undefined') ? location.search : '';
   const MODE = /[?&]cine=0\b/.test(qs) ? 0 : /[?&]cine=1\b/.test(qs) ? 2 : 1;
   const Q = (qs.match(/[?&]q=(low|med|high)\b/) || [])[1] || 'high';
-  const Z_PER_S = 150 / (2 * 1.6);        // must match render3d.js (road length / (2 * LOOK))
+  const Z_PER_S = (root.RES3D && root.RES3D._internals && root.RES3D._internals.Z_PER_S) || 150 / (2 * 1.6);   // taken from render3d.js (it includes ?speed)
   const TAU = Math.PI * 2;
   const wanted = profile => MODE === 2 || (MODE === 1 && profile === 'hd');
 
@@ -251,6 +251,16 @@
       const pm = new T.PMREMGenerator(R); S.ibl = pm.fromEquirectangular(iblTex); pm.dispose(); iblTex.dispose();
       scene.environment = S.ibl.texture;
     } catch (e) { console.warn('cine IBL failed', e); }
+    try {   // ships reflect a studio of their own, so they read whatever the sky is doing
+      const c = mk(512, 256), x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256);
+      g.addColorStop(0, '#2a3350'); g.addColorStop(0.5, '#10162a'); g.addColorStop(1, '#1b1420'); x.fillStyle = g; x.fillRect(0, 0, 512, 256);
+      [[256, 40, 150, 34, '255,246,235', 1], [60, 110, 50, 70, '80,210,255', 0.95], [450, 110, 50, 70, '255,90,190', 0.95], [256, 200, 200, 36, '255,170,90', 0.45]].forEach(b => {
+        x.save(); x.translate(b[0], b[1]); x.scale(b[2], b[3]); const r = x.createRadialGradient(0, 0, 0, 0, 0, 1);
+        r.addColorStop(0, 'rgba(' + b[4] + ',' + b[5] + ')'); r.addColorStop(0.6, 'rgba(' + b[4] + ',' + b[5] * 0.45 + ')'); r.addColorStop(1, 'rgba(' + b[4] + ',0)');
+        x.fillStyle = r; x.fillRect(-1, -1, 2, 2); x.restore(); });
+      const st = new T.CanvasTexture(c); st.encoding = T.sRGBEncoding; st.mapping = T.EquirectangularReflectionMapping;
+      const pm2 = new T.PMREMGenerator(R); S.shipEnv = pm2.fromEquirectangular(st); pm2.dispose(); st.dispose();
+    } catch (e) { console.warn('ship env failed', e); }
     S.loadSky = function () {
       if (S._skyTried || /[?&]sky=0\b/.test(qs)) return; S._skyTried = true;
       try {
@@ -319,7 +329,37 @@
     };
 
     /* ---- per GLB: emissive strength from the json, planet atmospheres ---- */
+    /* living skin: the vertex colour is a mask (r back, g extremities, b belly); veins and dots are computed in the shader, so they stay sharp up close */
+    function bioSkin(scene) {
+      const time = { get value() { return (performance.now() / 1000) % 1000; } };
+      scene.traverse(n => {
+        if (!n.isMesh || !n.geometry.attributes.color) return;
+        n.geometry.computeBoundingSphere(); const rad = n.geometry.boundingSphere.radius || 1;
+        const patch = m => {
+          m.onBeforeCompile = sh => {
+            sh.uniforms.uT = time; sh.uniforms.uR = { value: rad };
+            sh.vertexShader = 'varying vec3 vObj;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vObj = position;');
+            sh.fragmentShader = 'uniform float uT, uR; varying vec3 vObj;\n' + sh.fragmentShader.replace('#include <color_fragment>', '')
+              .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+              { vec3 q = vObj / uR * 9.0;
+                float f = sin(q.x * 1.7 + sin(q.z * 2.3)) + sin(q.z * 1.9 + sin(q.y * 2.9)) + sin(q.y * 2.1 + sin(q.x * 1.3));
+                float w = max(fwidth(f), 0.02), vein = 1.0 - smoothstep(0.06, 0.06 + w * 1.5, abs(f));
+                vec3 c = fract(q * 1.6) - 0.5; float dw = max(fwidth(length(c)), 0.02), dot_ = 1.0 - smoothstep(0.16 - dw, 0.16 + dw, length(c));
+                float wave = 0.55 + 0.45 * sin(length(vObj) / uR * 9.0 - uT * 2.4);
+                diffuseColor.rgb *= 0.35 + 0.5 * vColor.b;
+                totalEmissiveRadiance *= 0.25;
+                totalEmissiveRadiance += vec3(0.05, 0.85, 1.0) * vein * (0.3 + vColor.r) * wave * 1.5
+                  + vec3(1.0, 0.2, 0.8) * dot_ * vColor.r * 1.2 + vec3(0.45, 0.3, 1.0) * vColor.g * wave * 1.4; }`);
+          };
+          m.extensions = { derivatives: true }; m.needsUpdate = true;
+          m.clone = function () { const c = this.constructor.prototype.clone.call(this); patch(c); return c; };
+          return m;
+        };
+        (Array.isArray(n.material) ? n.material : [n.material]).forEach(patch);
+      });
+    }
     S.onGLB = function (g, path) {
+      if (/manta|shoal_fish|light_creature/.test(path)) try { bioSkin(g.scene); } catch (e) { console.warn('bio skin', e); }
       const J = g.parser && g.parser.json, str = {};
       if (J && J.materials) J.materials.forEach(m => { const e = m.extensions && m.extensions.KHR_materials_emissive_strength; if (e && e.emissiveStrength) str[m.name] = e.emissiveStrength; });
       const isShip = /\/ships\//.test(path);
@@ -336,7 +376,7 @@
             m.envMapIntensity = isPlate ? 0.42 : 1.2;      // the cladding must stay dark blue steel, not mirror the purple nebula
             m.emissiveIntensity *= isPlate ? 0.9 : 0.85;
           }
-          if (isShip) { m.envMapIntensity = 1.35; m.emissiveIntensity *= 0.9; m.color.multiplyScalar(0.72); m.metalness = Math.max(0.7, m.metalness); m.roughness = Math.min(0.62, Math.max(0.24, m.roughness)); }
+          if (isShip) { if (S.shipEnv) m.envMap = S.shipEnv.texture; m.envMapIntensity = 2.0; m.metalness = Math.min(m.metalness, 0.85); }
           if (/far_ring\.glb/.test(path)) {
             /* the huge distant ring is the city's landmark gate: dark lacquer rim glowing hot pink, dim hub */
             if (m.name === 'ENV_DARK_METAL') { m.color.setHex(0x2a0a20); m.emissive.setHex(0xd83cb8); m.emissiveIntensity = 0.62; m.metalness = 0.55; m.roughness = 0.45; m.envMapIntensity = 0.7; }
@@ -359,10 +399,10 @@
     /* ---- road: glossy plates under the existing glowing grid, plus the ship mirror ---- */
     S.attachRoad = function () {
       const tx = roadTextures(T);
-      const mat = new T.MeshStandardMaterial({ color: 0x050913, metalness: 0.96, roughness: 0.92, roughnessMap: tx.rough, normalMap: tx.norm, normalScale: new T.Vector2(1.0, 1.0), transparent: true, opacity: 0.62, depthWrite: false, side: T.DoubleSide, fog: false, envMapIntensity: 1.6 });
+      const mat = new T.MeshStandardMaterial({ color: 0x050913, metalness: 0.96, roughness: 0.92, roughnessMap: tx.rough, normalMap: tx.norm, normalScale: new T.Vector2(1.0, 1.0), transparent: true, opacity: 0.93, depthWrite: false, side: T.DoubleSide, fog: false, envMapIntensity: 1.6 });
       const mesh = new T.Mesh(res._ribbon.geometry, mat); mesh.renderOrder = -5; mesh.frustumCulled = false; mesh.position.y = -0.015;
       res.roadGroup.add(mesh); S.roadMesh = mesh;
-      if (S.q !== 'low') {
+      if (S.q !== 'low' && /mirror=1/.test(location.search)) {   // off: under a see-through road it read as the ship sunk in the track
         S.mirror = new T.Group(); S.mirror.scale.set(1, -1, 1); S.mirShip = new T.Group(); S.mirror.add(S.mirShip); S.mirror.visible = false; scene.add(S.mirror);
       }
       S.loadTowers();
@@ -372,7 +412,8 @@
     /* ---- kit towers instead of boxes, plus dim additive reflections under the wet road ---- */
     S.loadTowers = function () {
       Promise.all([1, 2, 3, 4].map(i => res._load('profiles/hd/env/tower_0' + i + '.glb').then(sc => sc, () => null))).then(list => {
-        const kit = list.filter(Boolean); if (!kit.length) return;
+        let kit = list.filter(Boolean); if (!kit.length) return;
+        if (root.TOWERKIT && !/towers=old/.test(location.search)) kit = root.TOWERKIT.create(T, kit);
         S.kitH = kit.map(sc => { const b = new T.Box3().setFromObject(sc); return b.max.y - b.min.y || 75; });
         S.towerKit = kit;
         /* additive mirror copies: a wet road only really reflects the lit windows, so the dark panels drop out */
@@ -390,8 +431,8 @@
         }) : null;
         S.mirProx = { near: [] };
         const mkProx = (boxes, mir) => boxes.map((m, k) => {
-          const g = new T.Group(); g.add(kit[k % kit.length].clone(true)); g.visible = false; g.userData.v = k % kit.length; g.rotation.y = (k * 1.7) % TAU; res.roadGroup.add(g);
-          if (mir && S.mirKit) { const mg = new T.Group(); mg.add(S.mirKit[k % S.mirKit.length].clone(true)); mg.visible = false; S.mirror.add(mg); mir.push(mg); }
+          const g = new T.Group(); kit.forEach(src => { const c = src.clone(true); c.visible = false; g.add(c); }); g.visible = false; g.userData.v = -1; res.roadGroup.add(g);
+          if (mir && S.mirKit) { const mg = new T.Group(); S.mirKit.forEach(src => { const c = src.clone(true); c.visible = false; mg.add(c); }); mg.visible = false; S.mirror.add(mg); mir.push(mg); }
           return g;
         });
         S.farBoxes = (res._far || []).map(o => o.m); S.prox = { near: mkProx(res._towers || [], S.mirProx.near), far: mkProx(S.farBoxes, null) };
@@ -402,7 +443,11 @@
       const one = (boxes, prox, mir, always) => { for (let k = 0; k < boxes.length; k++) {
         const m = boxes[k], p = prox[k]; if (!p) continue;
         if (!always && !m.visible) { p.visible = false; if (mir && mir[k]) mir[k].visible = false; continue; }
-        const H = m.scale.y, sc = H / S.kitH[p.userData.v];
+        const id = always ? k : (m.userData.k | 0);          // far: fixed slot. near: the tower's own index along the song
+        const v = (Math.imul(id + 1, 2654435761) >>> 16) % S.kitH.length;
+        if (p.userData.v !== v) { p.userData.v = v; p.children.forEach((c, i) => { c.visible = i === v; }); if (mir && mir[k]) mir[k].children.forEach((c, i) => { c.visible = i === v; }); }
+        p.rotation.y = (id * 1.7) % TAU;
+        const H = m.scale.y, sc = H / S.kitH[v];
         p.visible = true; p.position.set(m.position.x, m.position.y - H / 2, m.position.z); p.scale.set(sc * 1.22, sc, sc * 1.22); m.visible = false;
         if (mir && mir[k]) { const q = mir[k]; q.visible = true; q.position.copy(p.position); q.rotation.copy(p.rotation); q.scale.copy(p.scale); }
       } };
@@ -425,37 +470,12 @@
       m.visible = sg.visible; S.mirShip.position.copy(sg.position); S.mirShip.rotation.copy(sg.rotation);
     };
 
-    /* ---- engine trail: additive soft points streaming back along the road ---- */
+    /* ---- engine FX live in enginefx.js ---- */
     S.makeEngine = function () {
-      const N = 260, geo = new T.BufferGeometry();
-      S.eng.pos = new Float32Array(N * 3); S.eng.life = new Float32Array(N).fill(1); S.eng.size = new Float32Array(N);
-      S.eng.bt = new Float32Array(N).fill(-9); S.eng.b = new Float32Array(N * 3); S.eng.v = new Float32Array(N * 2); S.eng.i = 0; S.eng.N = N;
-      geo.setAttribute('position', new T.BufferAttribute(S.eng.pos, 3)); geo.setAttribute('aLife', new T.BufferAttribute(S.eng.life, 1)); geo.setAttribute('aSize', new T.BufferAttribute(S.eng.size, 1));
-      const mat = new T.ShaderMaterial({
-        uniforms: { uCol: { value: S.eng.col.clone() }, uScale: { value: 1 } },
-        vertexShader: 'attribute float aLife; attribute float aSize; uniform float uScale; varying float vL; void main(){ vL = aLife; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = aSize * (1.0 - aLife * 0.6) * uScale * (260.0 / max(1.0, -mv.z)); gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'uniform vec3 uCol; varying float vL; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; float a = clamp(1.0 - r, 0.0, 1.0); a *= a; float k = pow(max(0.0, 1.0 - vL), 1.3); gl_FragColor = vec4(uCol * (1.5 + 3.0 * k) * a, a * k); }',
-        transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false
-      });
-      S.eng.mat = mat; const pts = new T.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 6; scene.add(pts); S.eng.pts = pts;
+      if (!root.ENGINEFX) { console.warn('enginefx.js not loaded'); return; }
+      try { S.fx = root.ENGINEFX.create(T, res, R, scene, Z_PER_S); } catch (e) { console.warn('engine fx failed', e); }
     };
-    S.engine = function (t, dt) {
-      const e = S.eng, sg = res.shipGroup; if (!e.pts || !sg || !S.mirSrc) return;
-      e.pts.visible = sg.visible;
-      e.acc += dt * 110;
-      while (e.acc >= 1) { e.acc -= 1;
-        const i = e.i = (e.i + 1) % e.N, o = [-1, 0, 1][(Math.random() * 3) | 0];
-        e.b[i * 3] = sg.position.x + o * e.half; e.b[i * 3 + 1] = sg.position.y + e.y; e.b[i * 3 + 2] = e.rear;
-        e.v[i * 2] = (Math.random() - 0.5) * 0.8; e.v[i * 2 + 1] = (Math.random() - 0.35) * 0.6; e.bt[i] = t; e.size[i] = 0.35 + Math.random() * 0.5;
-      }
-      for (let i = 0; i < e.N; i++) {
-        const age = t - e.bt[i], L = 0.3;
-        if (age < 0 || age > L) { e.life[i] = 1; e.size[i] = 0; e.pos[i * 3 + 1] = -999; continue; }
-        e.life[i] = age / L; e.pos[i * 3] = e.b[i * 3] + e.v[i * 2] * age; e.pos[i * 3 + 1] = e.b[i * 3 + 1] + e.v[i * 2 + 1] * age; e.pos[i * 3 + 2] = e.b[i * 3 + 2] + age * Z_PER_S * 0.82;
-      }
-      const g = e.pts.geometry; g.attributes.position.needsUpdate = true; g.attributes.aLife.needsUpdate = true; g.attributes.aSize.needsUpdate = true;
-      e.mat.uniforms.uScale.value = Math.max(0.5, R.domElement.height / 720);
-    };
+    S.engine = function (ctx) { if (S.fx) { try { S.fx.update(ctx); } catch (e) { console.warn('engine fx disabled', e); S.fx.group.visible = S.fx.points.visible = false; S.fx = null; } } };
 
     /* ---- per frame (called by render3d.js just before drawing) ---- */
     S.frame = function (ctx) {
@@ -463,7 +483,7 @@
       if (S.grade) S.grade.uniforms.uT.value = ctx.t;
       sky.position.copy(camera.position); sky.rotation.y = SKY_YAW + ctx.t * 0.003;
       if (root.WORLDLOOK) { try { root.WORLDLOOK.sync(res, S, ctx); } catch (e) { if (!S._wlErr) { S._wlErr = 1; console.warn('worldlook failed, default look', e); } } }
-      S.syncTowers(); S.syncMirror(); S.engine(ctx.t, Math.min(0.1, ctx.dt || 0.016));
+      S.syncTowers(); S.syncMirror(); S.engine(ctx);
     };
     return S;
   }

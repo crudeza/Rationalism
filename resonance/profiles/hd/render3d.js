@@ -47,7 +47,7 @@
   const T_BACK = 0.3, T_AHEAD = LOOK * DMAX + 0.1;      // cues are drawn over [t - T_BACK, t + T_AHEAD]
   const T_VIS = ROAD_AHEAD;                             // road furniture (dashes, beat lines, pylons, towers) is drawn this far ahead
   const LONG = Math.max(1, SPEED_K * 0.7);              // road plates are longer than wide, so the grid does not strobe at speed
-  const FOG_NEAR = 60 * SPEED_K, FOG_FAR = 1500, CAM_FAR = 9000;
+  const FOG_NEAR = 60 * SPEED_K, FOG_FAR = Math.round(ROAD_AHEAD * Z_PER_S * 0.93), CAM_FAR = 9000;
   const HOVER_SHIP = 0.65 * SHIP_K, HOVER_GHOST = 0.4 * SHIP_K;
   const PYL_W = 0.6 * ROAD_K, PYL_H = 9 * ROAD_K;
   const TW_TOP0 = 90, TW_TOPR = 420, TW_BOT = 500, TW_GAP0 = 25, TW_GAPR = 70;   // near towers (m, before ENV_K)
@@ -529,7 +529,7 @@
         const tau = k * ts; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
         for (let s = 0; s < 2 && ti < this._towers.length; s++, ti++) {
           const m = this._towers[ti], top = (TW_TOP0 + h01(k * 2 + s) * TW_TOPR) * ENV_K, bot = TW_BOT * ENV_K, H = top + bot, sd = s ? 1 : -1, bw = H * 0.2 / 2.2;
-          m.visible = true; m.userData.sd = sd; m.scale.set(bw, H, bw);
+          m.visible = true; m.userData.sd = sd; m.userData.k = k * 2 + s; m.scale.set(bw, H, bw);
           m.position.set(rx + sd * (W + (TW_GAP0 + h01(k * 3 + s + 7) * TW_GAPR) * ENV_K + 1.1 * bw), ry - bot + H / 2, z);
         }
       }
@@ -583,6 +583,19 @@
     },
     /* sideways drift so a far object follows the road's bend a little (parallax), at the depth z it sits at */
     _bend(t, z, k) { const c = this._c(t + Math.max(0, -z) / Z_PER_S, this._tmp), b = this._base, o = this._bd; o.x = (c.x - b.x) * k; o.y = (c.y - b.y) * k; return o; },
+    /* height the group origin needs so no part of the model (at its current roll and pitch) goes under the road */
+    _clear(group) {
+      const rig = group.children[0]; if (!rig || !rig.children.length) return 0;
+      if (group.userData.boxRig !== rig || group.userData.boxN !== rig.children.length) {
+        const q = group.quaternion.clone(), p = group.position.clone();
+        group.position.set(0, 0, 0); group.quaternion.identity(); group.updateMatrixWorld(true);
+        group.userData.box = new THREE.Box3().setFromObject(rig); group.userData.boxRig = rig; group.userData.boxN = rig.children.length;
+        group.position.copy(p); group.quaternion.copy(q);
+      }
+      const b = group.userData.box, v = this._clearV || (this._clearV = new THREE.Vector3()); let low = 0;
+      for (let i = 0; i < 8; i++) { v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyEuler(group.rotation); low = Math.min(low, v.y); }
+      return -low;
+    },
     /* put an object on the road at song time tau: lat = sideways from the road centre, lift = height over the road */
     _place(o, tau, t, lat, lift, yawX) {
       const c = this._c(tau, this._tmp), sl = this._dc(tau, this._slope), b = this._base;
@@ -743,7 +756,8 @@
       if (this._shipReady) {
         this.shipGroup.visible = true;
         this.shipGroup.position.x = run.ship.x * LANE;
-        this.shipGroup.position.y = HOVER_SHIP + run.lift * 2.4 * ROAD_K; this.shipGroup.scale.setScalar(SHIP_K);
+        this.shipGroup.scale.setScalar(SHIP_K);
+        this.shipGroup.position.y = Math.max(HOVER_SHIP, this._clear(this.shipGroup) + 0.3 * SHIP_K) + run.lift * 2.4 * ROAD_K;
         this.shipGroup.rotation.set(run.pitch, 0, run.roll);
       } else this.shipGroup.visible = false;
 

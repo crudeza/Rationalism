@@ -1,0 +1,75 @@
+/* Futuristic towers: geometry + vertex colours + a vertex mask; windows and neon are computed in the shader (no textures, sharp at any zoom).
+   mask: x = window wall, y = neon trim, z = per-tier random. uv is in kit units. */
+(function (root) {
+  'use strict';
+  const VS = `attribute vec3 color; attribute vec3 mask; varying vec3 vC, vM; varying vec2 vU;
+  #include <fog_pars_vertex>
+  void main(){ vC=color; vM=mask; vU=uv; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mvPosition;
+  #include <fog_vertex>
+  }`;
+  const FS = `uniform float uT; varying vec3 vC, vM; varying vec2 vU;
+  #include <fog_pars_fragment>
+  float h(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
+  float band(float x,float a,float b){ float w=max(fwidth(x),1e-4); return smoothstep(a-w,a+w,x)-smoothstep(b-w,b+w,x); }
+  void main(){
+    vec3 c=vC;
+    if(vM.x>0.5){
+      vec2 g=vU/vec2(1.1,1.5), id=floor(g), f=fract(g);
+      float far=clamp(max(fwidth(g.x),fwidth(g.y))*1.5-0.3,0.0,1.0);
+      float floorOn=step(0.45,h(vec2(id.y,vM.z)));
+      float lit=step(0.62,h(id+vM.z*17.0))*(0.35+0.65*floorOn);
+      float win=band(f.x,0.08,0.92)*band(f.y,0.22,0.62);
+      vec3 wc=mix(vec3(0.25,0.75,1.0),vec3(0.95,0.35,1.0),step(0.8,h(id.yx+3.0)));
+      c=mix(c+wc*lit*win*1.15, c+vec3(0.05,0.11,0.18), far);
+      c+=vec3(0.10,0.16,0.30)*band(f.y,0.90,0.96)*(1.0-far);
+      float run=fract(vU.y/22.0-uT*0.35+vM.z);
+      c+=vec3(0.2,0.9,1.0)*band(fract(vU.x/7.0),0.48,0.52)*(0.25+1.6*smoothstep(0.82,1.0,run));
+    }
+    if(vM.y>0.5) c=vC*(1.6+0.4*sin(uT*2.0+vM.z*6.28));
+    gl_FragColor=vec4(c,1.0);
+    #include <fog_fragment>
+  }`;
+
+  function create(T, originals) {
+    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 } }]), vertexShader: VS, fragmentShader: FS, fog: true });
+    mat.extensions.derivatives = true;
+    const tick = () => { mat.uniforms.uT.value = (performance.now() / 1000) % 1000; };
+    const NEON = [[0.1, 0.85, 1.0], [1.0, 0.2, 0.75], [0.55, 0.3, 1.0], [0.1, 1.0, 0.7]];
+    return originals.map((orig, v) => {
+      const box = new T.Box3().setFromObject(orig), H = box.max.y - box.min.y || 75;
+      const RX = (box.max.x - box.min.x) / 2 || 8, RZ = (box.max.z - box.min.z) / 2 || 8;
+      const P = [], C = [], M = [], U = [];
+      const quad = (p, uv, col, m) => [0, 1, 2, 0, 2, 3].forEach(i => { P.push(...p[i]); U.push(...uv[i]); C.push(...col); M.push(...m); });
+      /* one tier: n-sided prism from y0 to y1, radius factor s0 -> s1 (never wider than the original footprint) */
+      const tier = (n, y0, y1, s0, s1, rot, col, m, ox) => {
+        const at = (i, y, s) => { const a = rot + i / n * Math.PI * 2; return [(ox || 0) * RX + Math.cos(a) * RX * s, y, Math.sin(a) * RZ * s]; };
+        let u = 0;
+        for (let i = 0; i < n; i++) {
+          const a = at(i + 1, y0, s0), b = at(i, y0, s0), w = Math.hypot(a[0] - b[0], a[2] - b[2]);
+          quad([a, b, at(i, y1, s1), at(i + 1, y1, s1)], [[u, y0], [u + w, y0], [u + w, y1], [u, y1]], col, m);
+          u += w;
+          const t0 = at(i, y1, s1), t1 = at(i + 1, y1, s1), c = [(ox || 0) * RX, y1, 0];
+          quad([t1, t0, c, c], [[0, 0], [0, 0], [0, 0], [0, 0]], [0.03, 0.05, 0.11], [0, 0, 0]);
+        }
+      };
+      const n = [6, 8, 4, 6][v % 4], rot = v % 4 === 2 ? Math.PI / 4 : v * 0.3, neon = NEON[v % 4], body = [0.018, 0.028, 0.075];
+      const cuts = [[0, 0.3, 0.56, 0.78, 0.9], [0, 0.42, 0.62, 0.84, 0.92], [0, 0.5, 0.7, 0.8, 0.88], [0, 0.22, 0.48, 0.72, 0.9]][v % 4];
+      for (let k = 0; k < cuts.length - 1; k++) {
+        const s = 1 - k * 0.17, y0 = cuts[k] * H, y1 = cuts[k + 1] * H - H * 0.012, r = rot + (v % 4 === 1 ? k * 0.25 : 0);
+        tier(n, y0, y1, s, s * 0.86, r, body, [1, 0, (v * 7 + k) / 31]);
+        tier(n, y1, y1 + H * 0.004, s * 0.99, s * 0.99, r, neon, [0, 1, k / 5]);             // glowing collar between tiers
+        tier(n, y1 + H * 0.004, y1 + H * 0.012, s * 0.6, s * 0.6, r, [0.04, 0.06, 0.13], [0, 0, 0]);
+      }
+      const top = cuts[cuts.length - 1] * H;
+      tier(4, top, H * 0.985, 0.16, 0.03, rot, [0.04, 0.06, 0.13], [0, 0, 0]);                 // spire
+      tier(4, H * 0.985, H, 0.05, 0.05, rot, neon, [0, 1, 0.5]);
+      [-1, 1].forEach(side => tier(4, H * 0.08, H * (v % 2 ? 0.66 : 0.5), 0.07, 0.04, 0, neon.map(x => x * 0.55), [0, 1, side * 0.2 + 0.4], side * 0.9)); // side fins
+      const g = new T.BufferGeometry();
+      [['position', P, 3], ['color', C, 3], ['mask', M, 3], ['uv', U, 2]].forEach(a => g.setAttribute(a[0], new T.Float32BufferAttribute(a[1], a[2])));
+      g.computeBoundingSphere(); g.computeBoundingBox();
+      const mesh = new T.Mesh(g, mat); mesh.onBeforeRender = tick; mesh.position.y = box.min.y;
+      const out = new T.Group(); out.add(mesh); return out;
+    });
+  }
+  root.TOWERKIT = { create };
+})(typeof window !== 'undefined' ? window : this);
