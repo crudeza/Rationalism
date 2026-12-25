@@ -84,7 +84,7 @@ small{opacity:.7}
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='rd-v11', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v12', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
