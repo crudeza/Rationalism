@@ -154,7 +154,7 @@
     '{',
     '  vec3 cc = max(gl_FragColor.rgb, vec3(0.0)) * uCineExp;',
     '  vec3 tm = clamp((cc * (2.51 * cc + 0.03)) / (cc * (2.43 * cc + 0.59) + 0.14), 0.0, 1.0);',
-    '  vec3 sr = mix(tm * 12.92, 1.055 * pow(tm, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, tm));',
+    '  vec3 sr = mix(tm * 12.92, 1.055 * pow(max(tm, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, tm));',
     '  float mx = max(max(cc.r, cc.g), cc.b);',
     '  gl_FragColor.rgb = sr * (1.0 + 0.3 * max(mx - 1.0, 0.0));',
     '}'
@@ -306,6 +306,7 @@
       const comp = new T.EffectComposer(R, rt); comp.setPixelRatio(pr); comp.setSize(w, h);
       comp.addPass(new T.RenderPass(scene, camera));
       const bloom = new T.UnrealBloomPass(new T.Vector2(w * pr, h * pr), 0.5, 0.4, 1.3);
+      { const hp = bloom.materialHighPassFilter; hp.fragmentShader = hp.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );', 'vec4 texel = texture2D( tDiffuse, vUv ); if ( ! ( texel.r >= 0.0 && texel.r < 60000.0 && texel.g >= 0.0 && texel.g < 60000.0 && texel.b >= 0.0 && texel.b < 60000.0 ) ) texel = vec4( 0.0, 0.0, 0.0, 1.0 );'); hp.needsUpdate = true; }
       bloom.renderTargetBright.texture.type = type; bloom.renderTargetsHorizontal.concat(bloom.renderTargetsVertical).forEach(t => { t.texture.type = type; });
       comp.addPass(bloom);
       const grade = new T.ShaderPass(GradeShader); S.grade = grade; comp.addPass(grade);

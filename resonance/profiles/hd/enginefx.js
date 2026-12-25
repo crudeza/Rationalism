@@ -16,7 +16,7 @@
   const PLUME_VS = 'varying vec2 vUv; varying vec3 vN; varying vec3 vV; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }';
   const PLUME_FS = 'uniform vec3 uCol; uniform float uT, uGain, uPulse; varying vec2 vUv; varying vec3 vN; varying vec3 vV;' +
     'void main(){ float y = vUv.y; float n = 0.5 + 0.5 * sin(vUv.x * 37.7 + sin(y * 19.0 - uT * 31.0) * 2.0) * sin(y * 43.0 - uT * 47.0 + vUv.x * 12.6);' +
-    ' float soft = 0.35 + 0.65 * pow(abs(dot(normalize(vN), normalize(vV))), 1.6); float a = pow(1.0 - y, 1.7) * (0.55 + 0.45 * n) * soft;' +
+    ' float soft = 0.35 + 0.65 * pow(abs(dot(normalize(vN), normalize(vV))), 1.6); float a = pow(max(0.0, 1.0 - y), 1.7) * (0.55 + 0.45 * n) * soft;' +
     ' vec3 c = mix(vec3(1.0), uCol, smoothstep(0.0, 0.35, y)); gl_FragColor = vec4(c * uGain * (1.0 + 0.6 * uPulse), a); }';
   const PT_VS = 'attribute float aLife; attribute float aSize; attribute vec3 aCol; uniform float uScale; varying float vL; varying vec3 vC; void main(){ vL = aLife; vC = aCol; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = aSize * (1.0 - aLife * 0.6) * uScale * (900.0 / max(1.0, -mv.z)); gl_Position = projectionMatrix * mv; }';
   const PT_FS = 'varying float vL; varying vec3 vC; void main(){ float r = length(gl_PointCoord - 0.5) * 2.0; float a = clamp(1.0 - r, 0.0, 1.0); a *= a; float k = pow(max(0.0, 1.0 - vL), 1.2); gl_FragColor = vec4(vC * (1.4 + 2.6 * k) * a, a * k); }';

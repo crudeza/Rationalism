@@ -13,13 +13,14 @@
   float band(float x,float a,float b){ float w=max(fwidth(x),1e-4); return smoothstep(a-w,a+w,x)-smoothstep(b-w,b+w,x); }
   void main(){
     vec3 c=vC;
+    float z=floor(vM.z*31.0+0.5);
     if(vM.x>0.5){
       vec2 g=vU/vec2(1.1,1.5), id=floor(g), f=fract(g);
       float far=clamp(max(fwidth(g.x),fwidth(g.y))*1.5-0.3,0.0,1.0);
-      float floorOn=step(0.45,h(vec2(id.y,vM.z)));
-      float lit=step(0.62,h(id+vM.z*17.0))*(0.35+0.65*floorOn);
+      float floorOn=step(0.45,h(vec2(mod(id.y,61.0),z)));
+      float lit=step(0.62,h(mod(id,61.0)+z*17.0))*(0.35+0.65*floorOn);
       float win=band(f.x,0.08,0.92)*band(f.y,0.22,0.62);
-      vec3 wc=mix(vec3(0.25,0.75,1.0),vec3(0.95,0.35,1.0),step(0.8,h(id.yx+3.0)));
+      vec3 wc=mix(vec3(0.25,0.75,1.0),vec3(0.95,0.35,1.0),step(0.8,h(mod(id.yx,61.0)+3.0)));
       c=mix(c+wc*lit*win*1.15, c+vec3(0.05,0.11,0.18), far);
       c+=vec3(0.10,0.16,0.30)*band(f.y,0.90,0.96)*(1.0-far);
       float run=fract(vU.y/22.0-uT*0.35+vM.z);
