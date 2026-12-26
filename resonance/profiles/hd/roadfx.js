@@ -14,8 +14,10 @@
   };
   const VS = 'uniform mat4 uTex; varying vec4 vProj; varying vec3 vW; varying float vLat;' +
     'uniform float uLatMax; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vLat = uv.x / uLatMax; vProj = uTex * w; gl_Position = projectionMatrix * viewMatrix * w; }';
-  const FS = `uniform sampler2D uMap; uniform float uOn, uStr, uRip, uKind, uCau, uT, uScroll; uniform vec3 uCol;
+  const FS = `uniform sampler2D uMap; uniform float uLin, uOn, uStr, uRip, uKind, uCau, uT, uScroll; uniform vec3 uCol;
   varying vec4 vProj; varying vec3 vW; varying float vLat;
+  vec3 shown(vec3 c){ if (uLin < 0.5) return c; vec3 t = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+    return mix(t * 12.92, 1.055 * pow(max(t, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, t)); }   // the mirror target holds linear light
   vec2 h2(vec2 p){ return fract(sin(vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))))*43758.5453); }
   float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
     return mix(mix(h2(i).x,h2(i+vec2(1,0)).x,f.x), mix(h2(i+vec2(0,1)).x,h2(i+vec2(1,1)).x,f.x), f.y); }
@@ -33,7 +35,7 @@
       uv += n * uRip * 3.0;
       vec3 r = texture2D(uMap, uv).rgb * 0.36;                            // vertical blur: a wet, rough surface
       for (int i = 1; i <= 2; i++) { float o = float(i) * 0.006; r += (texture2D(uMap, uv + vec2(0.0, o)).rgb + texture2D(uMap, uv - vec2(0.0, o)).rgb) * 0.16; }
-      col += min(r, vec3(1.4)) * fres * uStr * flatK;
+      col += min(shown(r), vec3(1.4)) * fres * uStr * flatK;
     }
     float c = 0.0;
     if (uKind < 0.5) {                                                    // water
@@ -60,7 +62,7 @@
     const useReflect = FLAG !== '0' && (FLAG === '1' || Q !== 'low');
     let rt = null, on = useReflect, mesh = null, frames = 0, from = performance.now(), slow = 0, age = 0;
     const mat = new T.ShaderMaterial({
-      uniforms: { uMap: { value: null }, uTex: { value: tex }, uLatMax: { value: 1 }, uOn: { value: 0 }, uStr: { value: 0.7 }, uRip: { value: 0.005 }, uKind: { value: 0 }, uCau: { value: 0.2 }, uCol: { value: new T.Color() }, uT: { value: 0 }, uScroll: { value: 0 } },
+      uniforms: { uMap: { value: null }, uTex: { value: tex }, uLatMax: { value: 1 }, uLin: { value: 0 }, uOn: { value: 0 }, uStr: { value: 0.7 }, uRip: { value: 0.005 }, uKind: { value: 0 }, uCau: { value: 0.2 }, uCol: { value: new T.Color() }, uT: { value: 0 }, uScroll: { value: 0 } },
       vertexShader: VS, fragmentShader: FS, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false, side: T.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
     });
@@ -112,7 +114,7 @@
       if (on) reflect([res.roadGroup, res.shipGroup, camera].concat(extra || []).filter(Boolean));
       u.uOn.value = on ? 1 : 0;
     }
-    return { update, get reflecting() { return on; } };
+    return { update, setLinear(v) { mat.uniforms.uLin.value = v; }, get reflecting() { return on; } };
   }
   root.ROADFX = { create };
 })(typeof window !== 'undefined' ? window : this);

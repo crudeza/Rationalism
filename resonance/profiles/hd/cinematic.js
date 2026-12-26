@@ -162,9 +162,46 @@
 
   /* PBR (MeshStandard/Physical) materials tone map and sRGB-encode themselves, and keep a >1 excess for the bloom.
      Materials flagged userData.legacy keep the old raw-colour path. Done once, on the prototype, so cloned materials get it too. */
+  /* ---- global ACES (?aces=0 turns it off) -------------------------------------------------------------------
+     Every scene material ends by turning its on-screen colour back into linear light (inverse of ACES + sRGB), so the
+     whole frame (blending, reflections, bloom) is linear HDR and ONE ACES curve runs in the final grade pass.
+     A single opaque or additive layer keeps the colour it was authored with; what changes is how light adds up.
+     uAces stays 0 unless the HDR composer is really drawing, so the plain render path is untouched. */
+  const ACES_WANTED = !/[?&]aces=0\b/.test(qs);
+  const ACES_HEAD = 'uniform float uAces; uniform float uAdd;\n';
+  const ACES_END = [
+    'if (uAces > 0.5) {',
+    '  float acK = mix(1.0, max(clamp(gl_FragColor.a, 0.0, 1.0), 0.004), uAdd);',
+    '  vec3 acC = max(gl_FragColor.rgb, vec3(0.0)) * acK;',
+    '  vec3 acY = min(mix(acC / 12.92, pow((acC + 0.055) / 1.055, vec3(2.4)), step(0.04045, acC)), vec3(0.933));',
+    '  vec3 acA = 2.51 - 2.43 * acY, acB = 0.59 * acY - 0.03;',
+    '  vec3 acX = (acB + sqrt(acB * acB + 0.56 * acY * acA)) / (2.0 * acA);',
+    '  gl_FragColor.rgb = acX * (1.0 + 2.0 * max(acC - 0.97, vec3(0.0))) / acK;',
+    '}'
+  ].join('\n');
+  function installACES(T, U) {
+    const proto = T.Material.prototype, base = proto.onBeforeCompile;
+    Object.defineProperty(proto, 'onBeforeCompile', {
+      configurable: true,
+      get() {
+        const own = this._obc || base, mat = this;
+        return function (sh, r) {
+          own.call(mat, sh, r);
+          if (mat.isRawShaderMaterial || (mat.userData && mat.userData.noAces)) return;
+          const fs = sh.fragmentShader, i = fs.lastIndexOf('}');
+          sh.uniforms.uAces = U.aces; sh.uniforms.uAdd = { value: (mat.transparent || mat.blending === T.AdditiveBlending) ? 1 : 0 };   // translucent layers keep their weight
+          sh.fragmentShader = ACES_HEAD + fs.slice(0, i) + ACES_END + '\n' + fs.slice(i);
+        };
+      },
+      set(f) { this._obc = f; }
+    });
+    proto.customProgramCacheKey = function () { return (this._obc || base).toString(); };
+  }
+
   function installPBR(T, U) {
     const proto = T.MeshStandardMaterial.prototype;
     if (proto._cineInstalled) return; proto._cineInstalled = true;
+    if (ACES_WANTED) installACES(T, U);
     proto.onBeforeCompile = function (shader) {
       if (this.userData && this.userData.legacy) return;
       shader.uniforms.uCineExp = U.exp;
@@ -209,16 +246,22 @@
   }
 
   /* final grade: slight chromatic aberration, vignette, grain and a touch of contrast */
+  const BLOOM_K = 0.6, BLOOM_TH = 1.8;   // bloom in linear light [TUNE]
   const GradeShader = {
-    uniforms: { tDiffuse: { value: null }, uT: { value: 0 }, uVig: { value: 0.62 }, uCA: { value: 0.0016 }, uGrain: { value: 0.035 }, uTint: { value: [1, 1, 1] }, uShadow: { value: [0, 0, 0] }, uSat: { value: 1.0 }, uCon: { value: 1.045 }, uBlack: { value: 0.0 } },
+    uniforms: { tDiffuse: { value: null }, uAces: { value: 0 }, uExp: { value: 1 }, uT: { value: 0 }, uVig: { value: 0.62 }, uCA: { value: 0.0016 }, uGrain: { value: 0.035 }, uTint: { value: [1, 1, 1] }, uShadow: { value: [0, 0, 0] }, uSat: { value: 1.0 }, uCon: { value: 1.045 }, uBlack: { value: 0.0 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: [
       'uniform sampler2D tDiffuse; uniform float uT; uniform float uVig; uniform float uCA; uniform float uGrain; uniform vec3 uTint; uniform vec3 uShadow; uniform float uSat; uniform float uCon; uniform float uBlack; varying vec2 vUv;',
+      'uniform float uAces; uniform float uExp;',
+      'vec3 shown(vec3 c){ if (uAces < 0.5) return c; c = max(c, vec3(0.0)) * uExp;',
+      '  vec3 t = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);',
+      '  return mix(t * 12.92, 1.055 * pow(max(t, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, t)); }',
       'float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }',
       'void main(){',
       '  vec2 d = vUv - 0.5; float r2 = dot(d, d);',
       '  vec2 off = d * uCA * (0.35 + r2 * 2.2);',
       '  vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);',
+      '  col = shown(col); if (uAces > 0.5) col = pow(col, vec3(1.08));',   // keep the blacks deep: light adds up more in linear
       '  float vig = 1.0 - uVig * smoothstep(0.12, 0.62, r2);',
       '  col *= vig;',
       '  col = max(col - uBlack, 0.0) / (1.0 - uBlack);',
@@ -235,7 +278,7 @@
   /* ---------------------------------------------------------------- instance */
   function create(res, P) {
     const T = root.THREE, R = res.renderer, scene = res.scene, camera = res.camera;
-    const U = { exp: { value: 1.0 }, rim: { value: new T.Color(0.35, 0.7, 1.0) } };
+    const U = { aces: { value: 0 }, exp: { value: 1.0 }, rim: { value: new T.Color(0.35, 0.7, 1.0) } };
     const S = {
       res, ok: false, exposure: 1.0, emScale: 0.3, q: Q, towerKit: [], prox: null, kitH: [], mirSrc: null, mirN: -1,
       eng: { col: new T.Color(0.4, 0.9, 1.0), rear: 2.2, half: 0.7, y: 0.2, acc: 0 }
@@ -314,6 +357,16 @@
       comp.addPass(bloom);
       const grade = new T.ShaderPass(GradeShader); S.grade = grade; comp.addPass(grade);
       const out = new T.ShaderPass(T.CopyShader); out.renderToScreen = true; comp.addPass(out);
+      /* post-processing materials must not be converted */
+      [bloom.materialHighPassFilter, bloom.compositeMaterial, bloom.materialCopy, bloom.basic, grade.material, out.material, comp.copyPass && comp.copyPass.material]
+        .concat(bloom.separableBlurMaterials).forEach(m => { if (m) m.userData.noAces = true; });
+      S.acesOk = ACES_WANTED && type === T.HalfFloatType;
+      if (S.acesOk) {
+        /* linear light: brighter sources, so a higher threshold and a gentler strength. worldlook keeps setting the per-song value */
+        let k = bloom.strength, th = bloom.threshold;
+        Object.defineProperty(bloom, 'strength', { configurable: true, get: () => k * BLOOM_K, set: v => { k = v; } });
+        Object.defineProperty(bloom, 'threshold', { configurable: true, get: () => Math.max(th, BLOOM_TH), set: v => { th = v; } });
+      }
       S.bloom = bloom; return comp;
     }
     S.resize = function (w, h, pr) {
@@ -511,12 +564,15 @@
     /* ---- per frame (called by render3d.js just before drawing) ---- */
     S.frame = function (ctx) {
       U.exp.value = S.exposure;
+      U.aces.value = (S.acesOk && S.ok && S.comp) ? 1 : 0;
+      if (S.grade) { S.grade.uniforms.uAces.value = U.aces.value; S.grade.uniforms.uExp.value = 1.0; }
       if (S.grade) S.grade.uniforms.uT.value = ctx.t;
       sky.position.copy(camera.position); sky.rotation.y = SKY_YAW + ctx.t * 0.003;
       if (root.WORLDLOOK) { try { root.WORLDLOOK.sync(res, S, ctx); } catch (e) { if (!S._wlErr) { S._wlErr = 1; console.warn('worldlook failed, default look', e); } } }
       S.syncTowers(); S.syncMirror(); S.engine(ctx);
       if (root.WEATHER && !S._wxErr) { try { if (!S.wx) S.wx = root.WEATHER.create(T, res, scene, Z_PER_S); S.wx.update(ctx); } catch (e) { S._wxErr = 1; console.warn('weather failed (game continues without it)', e); } }
       if (root.ROADFX && !S._rfErr) { try { if (!S.rf) S.rf = root.ROADFX.create(T, res, R, scene, camera, Z_PER_S);
+        if (S.rf.setLinear) S.rf.setLinear(U.aces.value);
         S.rf.update(ctx, (S.wx ? S.wx.hidden : []).concat(S.fx ? [S.fx.group, S.fx.points] : [])); } catch (e) { S._rfErr = 1; console.warn('road fx failed (game continues without it)', e); } }
     };
     return S;
