@@ -2,15 +2,17 @@
    mask: x = window wall, y = neon trim, z = per-tier random. uv is in kit units. */
 (function (root) {
   'use strict';
-  const VS = `attribute vec3 color; attribute vec3 mask; varying vec3 vC, vM; varying vec2 vU;
+  const VS = `attribute vec3 color; attribute vec3 mask; varying vec3 vC, vM, vP; varying vec2 vU;
   #include <fog_pars_vertex>
-  void main(){ vC=color; vM=mask; vU=uv; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mvPosition;
+  void main(){ vC=color; vM=mask; vU=uv; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); vP=mvPosition.xyz; gl_Position=projectionMatrix*mvPosition;
   #include <fog_vertex>
   }`;
-  const FS = `uniform float uT, uLook; uniform vec3 uBody, uWinA, uWinB, uNeonA, uNeonB; varying vec3 vC, vM; varying vec2 vU;
+  const FS = `uniform float uT, uLook, uStyle; uniform vec3 uBody, uWinA, uWinB, uNeonA, uNeonB; varying vec3 vC, vM, vP; varying vec2 vU;
   #include <fog_pars_fragment>
   float h(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
   float band(float x,float a,float b){ float w=max(fwidth(x),1e-4); return smoothstep(a-w,a+w,x)-smoothstep(b-w,b+w,x); }
+  float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+    return mix(mix(h(mod(i,289.0)),h(mod(i+vec2(1,0),289.0)),f.x), mix(h(mod(i+vec2(0,1),289.0)),h(mod(i+vec2(1,1),289.0)),f.x), f.y); }
   void main(){
     float bodyK=step(vC.r+vC.g+vC.b,0.25);
     vec3 base=mix(vC, uBody*(vC.b/0.075), bodyK*uLook);
@@ -29,17 +31,28 @@
       float run=fract(vU.y/22.0-uT*0.35+vM.z);
       c+=mix(vec3(0.2,0.9,1.0),uNeonA,uLook)*band(fract(vU.x/7.0),0.48,0.52)*(0.25+1.6*smoothstep(0.82,1.0,run));
     }
+    if(vM.y<0.5){
+      /* surface detail computed here instead of maps: occlusion at the base, grazing sheen, and one finish per song */
+      vec3 n=normalize(cross(dFdx(vP),dFdy(vP))), v=normalize(-vP);
+      c*=mix(0.35,1.0,smoothstep(0.0,18.0,vU.y));
+      c+=mix(vec3(0.1,0.3,0.6),uNeonA,uLook)*pow(1.0-clamp(abs(dot(n,v)),0.0,1.0),3.0)*0.10;
+      float a=vn(vU*vec2(0.35,0.12)+vM.z*40.0), b=vn(vU*vec2(1.7,0.9));
+      if(uStyle<0.5) c+=uNeonA*0.09*smoothstep(0.62,0.9,vn(vec2(vU.x*1.4,vU.y*0.06+uT*0.7)));           // wet streaks running down
+      else if(uStyle<1.5) c+=vec3(0.10,0.038,0.006)*smoothstep(0.5,0.8,a*0.7+b*0.3);                       // rust patches
+      else c+=vec3(0.07,0.11,0.17)*smoothstep(0.48,0.85,a*0.6+b*0.4)*(1.0-0.6*smoothstep(10.0,55.0,vU.y));  // frost
+    }
     if(vM.y>0.5) c=neonC*(1.6+0.4*sin(uT*2.0+vM.z*6.28));
     gl_FragColor=vec4(c,1.0);
     #include <fog_fragment>
   }`;
 
   function create(T, originals) {
-    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 }, uLook: { value: 0 }, uBody: { value: new T.Color() }, uWinA: { value: new T.Color() }, uWinB: { value: new T.Color() }, uNeonA: { value: new T.Color() }, uNeonB: { value: new T.Color() } }]), vertexShader: VS, fragmentShader: FS, fog: true });
+    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 }, uLook: { value: 0 }, uStyle: { value: 0 }, uBody: { value: new T.Color() }, uWinA: { value: new T.Color() }, uWinB: { value: new T.Color() }, uNeonA: { value: new T.Color() }, uNeonB: { value: new T.Color() } }]), vertexShader: VS, fragmentShader: FS, fog: true });
     mat.extensions.derivatives = true;
     /* per-song palette, set by worldlook.js; uLook = 0 keeps the original cyan / magenta city */
     root.TOWERKIT.look = p => {
       const u = mat.uniforms; u.uLook.value = p ? 1 : 0; if (!p) return;
+      u.uStyle.value = p.style || 0;
       ['body', 'winA', 'winB', 'neonA', 'neonB'].forEach(k => u['u' + k[0].toUpperCase() + k.slice(1)].value.setRGB(p[k][0], p[k][1], p[k][2]));
     };
     const tick = () => { mat.uniforms.uT.value = (performance.now() / 1000) % 1000; };

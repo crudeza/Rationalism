@@ -135,7 +135,7 @@
       glow.position.set(s.position.x, 0.08, s.position.z);
       glow.scale.set(W * 2.1, D * 1.7, 1); glow.material.opacity = 0.34 * fade;
     }
-    return { update, get parts() { return live; } };
+    return { update, get parts() { return live; }, get hidden() { return live.concat([glow, shadow]); } };
   }
   root.WEATHER = { create };
 })(typeof window !== 'undefined' ? window : this);

@@ -354,7 +354,11 @@
                 diffuseColor.rgb *= 0.35 + 0.5 * vColor.b;
                 totalEmissiveRadiance *= 0.25;
                 totalEmissiveRadiance += vec3(0.05, 0.85, 1.0) * vein * (0.3 + vColor.r) * wave * 1.5
-                  + vec3(1.0, 0.2, 0.8) * dot_ * vColor.r * 1.2 + vec3(0.45, 0.3, 1.0) * vColor.g * wave * 1.4; }`);
+                  + vec3(1.0, 0.2, 0.8) * dot_ * vColor.r * 1.2 + vec3(0.45, 0.3, 1.0) * vColor.g * wave * 1.4;
+                /* cheap subsurface: light that crosses the thin edges, stronger against the sun */
+                vec3 V = normalize(vViewPosition), L = normalize((viewMatrix * vec4(-8.0, 14.0, 6.0, 0.0)).xyz);
+                float thin = pow(1.0 - clamp(abs(dot(normal, V)), 0.0, 1.0), 1.6), back = pow(clamp(dot(V, -normalize(L + normal * 0.4)), 0.0, 1.0), 3.0);
+                totalEmissiveRadiance += mix(vec3(0.05, 0.45, 0.9), vec3(0.9, 0.15, 0.55), vColor.r) * (thin * 0.55 + back * 0.9) * (0.8 + 0.2 * wave); }`);
           };
           m.customProgramCacheKey = () => 'cine-bio';
           m.extensions = { derivatives: true }; m.needsUpdate = true;
@@ -512,6 +516,8 @@
       if (root.WORLDLOOK) { try { root.WORLDLOOK.sync(res, S, ctx); } catch (e) { if (!S._wlErr) { S._wlErr = 1; console.warn('worldlook failed, default look', e); } } }
       S.syncTowers(); S.syncMirror(); S.engine(ctx);
       if (root.WEATHER && !S._wxErr) { try { if (!S.wx) S.wx = root.WEATHER.create(T, res, scene, Z_PER_S); S.wx.update(ctx); } catch (e) { S._wxErr = 1; console.warn('weather failed (game continues without it)', e); } }
+      if (root.ROADFX && !S._rfErr) { try { if (!S.rf) S.rf = root.ROADFX.create(T, res, R, scene, camera, Z_PER_S);
+        S.rf.update(ctx, (S.wx ? S.wx.hidden : []).concat(S.fx ? [S.fx.group, S.fx.points] : [])); } catch (e) { S._rfErr = 1; console.warn('road fx failed (game continues without it)', e); } }
     };
     return S;
   }
