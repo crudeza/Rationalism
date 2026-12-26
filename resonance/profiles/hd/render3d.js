@@ -158,6 +158,10 @@
       ? new THREE.MeshStandardMaterial({ color: PENDING.mercury, metalness: 1, roughness: 0.1, envMap: env, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 })
       : new THREE.MeshPhongMaterial({ color: PENDING.mercury, specular: 0xffffff, shininess: 90, flatShading: true, transparent: true, opacity: 0.8, emissive: 0x000000 });
     mat.userData.legacy = true;   // gates keep their own look: the cinematic PBR output transform skips them
+    mat.onBeforeCompile = sh => {   // Fresnel rim: the ring reads against the city
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuse * pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.0) * 0.8;');
+    };
+    mat.customProgramCacheKey = () => 'gate-rim';
     // radialSegments 4 = diamond-section tube, tubularSegments 6 = hexagonal frame: all facets, no curves
     const ring = new THREE.Mesh(Gates.mercRing, mat); group.add(ring);
     let inner = null;

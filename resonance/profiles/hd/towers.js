@@ -7,12 +7,15 @@
   void main(){ vC=color; vM=mask; vU=uv; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mvPosition;
   #include <fog_vertex>
   }`;
-  const FS = `uniform float uT; varying vec3 vC, vM; varying vec2 vU;
+  const FS = `uniform float uT, uLook; uniform vec3 uBody, uWinA, uWinB, uNeonA, uNeonB; varying vec3 vC, vM; varying vec2 vU;
   #include <fog_pars_fragment>
   float h(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
   float band(float x,float a,float b){ float w=max(fwidth(x),1e-4); return smoothstep(a-w,a+w,x)-smoothstep(b-w,b+w,x); }
   void main(){
-    vec3 c=vC;
+    float bodyK=step(vC.r+vC.g+vC.b,0.25);
+    vec3 base=mix(vC, uBody*(vC.b/0.075), bodyK*uLook);
+    vec3 neonC=mix(vC, mix(uNeonA,uNeonB,step(0.5,fract(vM.z*3.7)))*max(vC.r,max(vC.g,vC.b)), uLook);
+    vec3 c=base;
     float z=floor(vM.z*31.0+0.5);
     if(vM.x>0.5){
       vec2 g=vU/vec2(1.1,1.5), id=floor(g), f=fract(g);
@@ -20,20 +23,25 @@
       float floorOn=step(0.45,h(vec2(mod(id.y,61.0),z)));
       float lit=step(0.62,h(mod(id,61.0)+z*17.0))*(0.35+0.65*floorOn);
       float win=band(f.x,0.08,0.92)*band(f.y,0.22,0.62);
-      vec3 wc=mix(vec3(0.25,0.75,1.0),vec3(0.95,0.35,1.0),step(0.8,h(mod(id.yx,61.0)+3.0)));
+      vec3 wc=mix(mix(vec3(0.25,0.75,1.0),uWinA,uLook),mix(vec3(0.95,0.35,1.0),uWinB,uLook),step(0.8,h(mod(id.yx,61.0)+3.0)));
       c=mix(c+wc*lit*win*1.15, c+vec3(0.05,0.11,0.18), far);
       c+=vec3(0.10,0.16,0.30)*band(f.y,0.90,0.96)*(1.0-far);
       float run=fract(vU.y/22.0-uT*0.35+vM.z);
-      c+=vec3(0.2,0.9,1.0)*band(fract(vU.x/7.0),0.48,0.52)*(0.25+1.6*smoothstep(0.82,1.0,run));
+      c+=mix(vec3(0.2,0.9,1.0),uNeonA,uLook)*band(fract(vU.x/7.0),0.48,0.52)*(0.25+1.6*smoothstep(0.82,1.0,run));
     }
-    if(vM.y>0.5) c=vC*(1.6+0.4*sin(uT*2.0+vM.z*6.28));
+    if(vM.y>0.5) c=neonC*(1.6+0.4*sin(uT*2.0+vM.z*6.28));
     gl_FragColor=vec4(c,1.0);
     #include <fog_fragment>
   }`;
 
   function create(T, originals) {
-    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 } }]), vertexShader: VS, fragmentShader: FS, fog: true });
+    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 }, uLook: { value: 0 }, uBody: { value: new T.Color() }, uWinA: { value: new T.Color() }, uWinB: { value: new T.Color() }, uNeonA: { value: new T.Color() }, uNeonB: { value: new T.Color() } }]), vertexShader: VS, fragmentShader: FS, fog: true });
     mat.extensions.derivatives = true;
+    /* per-song palette, set by worldlook.js; uLook = 0 keeps the original cyan / magenta city */
+    root.TOWERKIT.look = p => {
+      const u = mat.uniforms; u.uLook.value = p ? 1 : 0; if (!p) return;
+      ['body', 'winA', 'winB', 'neonA', 'neonB'].forEach(k => u['u' + k[0].toUpperCase() + k.slice(1)].value.setRGB(p[k][0], p[k][1], p[k][2]));
+    };
     const tick = () => { mat.uniforms.uT.value = (performance.now() / 1000) % 1000; };
     const NEON = [[0.1, 0.85, 1.0], [1.0, 0.2, 0.75], [0.55, 0.3, 1.0], [0.1, 1.0, 0.7]];
     return originals.map((orig, v) => {

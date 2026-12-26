@@ -235,12 +235,13 @@
   /* ---------------------------------------------------------------- instance */
   function create(res, P) {
     const T = root.THREE, R = res.renderer, scene = res.scene, camera = res.camera;
-    const U = { exp: { value: 1.0 } };
+    const U = { exp: { value: 1.0 }, rim: { value: new T.Color(0.35, 0.7, 1.0) } };
     const S = {
       res, ok: false, exposure: 1.0, emScale: 0.3, q: Q, towerKit: [], prox: null, kitH: [], mirSrc: null, mirN: -1,
       eng: { col: new T.Color(0.4, 0.9, 1.0), rear: 2.2, half: 0.7, y: 0.2, acc: 0 }
     };
     installPBR(T, U);
+    S.rim = U.rim;   // Fresnel rim colour, set per song by worldlook.js
 
     /* sky + IBL: procedural fallback first (always valid), then the authored CC0 night sky replaces both when it loads */
     const skyTex = new T.CanvasTexture(skyCanvas(false)); skyTex.encoding = T.LinearEncoding; skyTex.anisotropy = 4;
@@ -264,7 +265,7 @@
     S.loadSky = function () {
       if (S._skyTried || /[?&]sky=0\b/.test(qs)) return; S._skyTried = true;
       try {
-        new T.TextureLoader().load(SKY_URL, function (t) {
+        const applySky = function (t) {
           try {
             const img = t.image || t;                      // TextureLoader hands back a Texture; its .image is the decoded bitmap
             /* composite the CC0 HDRI with the procedural nebula + extra stars, so the sky has depth instead of a flat plate */
@@ -289,7 +290,9 @@
             if (S.ibl) { try { S.ibl.dispose(); } catch (e) {} }
             S.ibl = rt; scene.environment = rt.texture; S.skyImg = img;
           } catch (e) { console.warn('cine sky apply failed (procedural sky stays)', e); }
-        }, undefined, function () { /* missing / offline: procedural sky stays */ });
+        };
+        /* missing / offline HDRI: build the same sky (nebula, stars, HDR panels for reflections) over the procedural canvas */
+        new T.TextureLoader().load(SKY_URL, applySky, undefined, function () { applySky({ image: skyCanvas(false) }); });
       } catch (e) { console.warn('cine sky load failed', e); }
     };
     S.loadSky();
@@ -338,7 +341,8 @@
         n.geometry.computeBoundingSphere(); const rad = n.geometry.boundingSphere.radius || 1;
         const patch = m => {
           m.onBeforeCompile = sh => {
-            sh.uniforms.uT = time; sh.uniforms.uR = { value: rad };
+            sh.uniforms.uT = time; sh.uniforms.uR = { value: rad }; sh.uniforms.uCineExp = U.exp;
+            sh.fragmentShader = 'uniform float uCineExp;\n' + sh.fragmentShader.replace('#include <encodings_fragment>', PBR_OUT);
             sh.vertexShader = 'varying vec3 vObj;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vObj = position;');
             sh.fragmentShader = 'uniform float uT, uR; varying vec3 vObj;\n' + sh.fragmentShader.replace('#include <color_fragment>', '')
               .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -352,6 +356,7 @@
                 totalEmissiveRadiance += vec3(0.05, 0.85, 1.0) * vein * (0.3 + vColor.r) * wave * 1.5
                   + vec3(1.0, 0.2, 0.8) * dot_ * vColor.r * 1.2 + vec3(0.45, 0.3, 1.0) * vColor.g * wave * 1.4; }`);
           };
+          m.customProgramCacheKey = () => 'cine-bio';
           m.extensions = { derivatives: true }; m.needsUpdate = true;
           m.clone = function () { const c = this.constructor.prototype.clone.call(this); patch(c); return c; };
           return m;
@@ -359,7 +364,28 @@
         (Array.isArray(n.material) ? n.material : [n.material]).forEach(patch);
       });
     }
+    /* Fresnel rim on the ships: separates them from the dark city */
+    function rimLight(m) {
+      m.onBeforeCompile = sh => {
+        sh.uniforms.uCineExp = U.exp; sh.uniforms.uRim = U.rim;
+        sh.fragmentShader = 'uniform float uCineExp; uniform vec3 uRim;\n' + sh.fragmentShader.replace('#include <encodings_fragment>', PBR_OUT)
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += uRim * pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 3.0) * 0.9;');
+      };
+      m.customProgramCacheKey = () => 'cine-rim';
+      m.clone = function () { const c = this.constructor.prototype.clone.call(this); rimLight(c); return c; };
+    }
+    /* three r128 only reads the second UV set for AO: models that map every texture to TEXCOORD_1 were sampled with the wrong UVs */
+    function fixUV2(g) {
+      const J = g.parser && g.parser.json; if (!J || !J.materials) return;
+      const uv1 = new Set(J.materials.filter(m => { const p = m.pbrMetallicRoughness || {}; return [p.baseColorTexture, m.normalTexture, m.emissiveTexture].some(t => t && t.texCoord === 1); }).map(m => m.name));
+      if (!uv1.size) return;
+      g.scene.traverse(n => {
+        if (!n.isMesh || !n.material || !uv1.has(n.material.name) || !n.geometry.attributes.uv2) return;
+        n.geometry = n.geometry.clone(); n.geometry.setAttribute('uv', n.geometry.attributes.uv2);
+      });
+    }
     S.onGLB = function (g, path) {
+      try { fixUV2(g); } catch (e) { console.warn('uv fix', e); }
       if (/manta|shoal_fish|light_creature/.test(path)) try { bioSkin(g.scene); } catch (e) { console.warn('bio skin', e); }
       const J = g.parser && g.parser.json, str = {};
       if (J && J.materials) J.materials.forEach(m => { const e = m.extensions && m.extensions.KHR_materials_emissive_strength; if (e && e.emissiveStrength) str[m.name] = e.emissiveStrength; });
@@ -377,7 +403,7 @@
             m.envMapIntensity = isPlate ? 0.42 : 1.2;      // the cladding must stay dark blue steel, not mirror the purple nebula
             m.emissiveIntensity *= isPlate ? 0.9 : 0.85;
           }
-          if (isShip) { if (S.shipEnv) m.envMap = S.shipEnv.texture; m.envMapIntensity = 2.0; m.metalness = Math.min(m.metalness, 0.85); }
+          if (isShip) { if (S.shipEnv) m.envMap = S.shipEnv.texture; m.envMapIntensity = 2.0; m.metalness = Math.min(m.metalness, 0.85); if (!m.transparent) rimLight(m); }
           if (/far_ring\.glb/.test(path)) {
             /* the huge distant ring is the city's landmark gate: dark lacquer rim glowing hot pink, dim hub */
             if (m.name === 'ENV_DARK_METAL') { m.color.setHex(0x2a0a20); m.emissive.setHex(0xd83cb8); m.emissiveIntensity = 0.62; m.metalness = 0.55; m.roughness = 0.45; m.envMapIntensity = 0.7; }
