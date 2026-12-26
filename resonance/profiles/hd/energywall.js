@@ -370,7 +370,8 @@ function create(THREE, ad, opt) {
   ovMesh.position.z = -1.2; ovMesh.renderOrder = 999; ovMesh.frustumCulled = false; ovMesh.visible = false;
   if (!ad.camera.parent) ad.scene.add(ad.camera);
   ad.camera.add(ovMesh);
-  function flashOverlay(power, dur) { ovT0 = T; ovDur = dur; ovU.uPower.value = power;
+  const FLASH_K = 0.5;   // wall-break flash strength: at full it hid the next cue [TUNE]
+  function flashOverlay(power, dur) { ovT0 = T; ovDur = dur; ovU.uPower.value = power * FLASH_K;
     hitWorld.project(ad.camera); ovU.uCenter.value.set(hitWorld.x * .5 + .5, hitWorld.y * .5 + .5); }
 
   /* ---- wall life cycle ---- */

@@ -511,6 +511,7 @@
       sky.position.copy(camera.position); sky.rotation.y = SKY_YAW + ctx.t * 0.003;
       if (root.WORLDLOOK) { try { root.WORLDLOOK.sync(res, S, ctx); } catch (e) { if (!S._wlErr) { S._wlErr = 1; console.warn('worldlook failed, default look', e); } } }
       S.syncTowers(); S.syncMirror(); S.engine(ctx);
+      if (root.WEATHER && !S._wxErr) { try { if (!S.wx) S.wx = root.WEATHER.create(T, res, scene, Z_PER_S); S.wx.update(ctx); } catch (e) { S._wxErr = 1; console.warn('weather failed (game continues without it)', e); } }
     };
     return S;
   }
