@@ -625,6 +625,10 @@
       const ph = (((t - cm.beatOffset) / per) % 1 + 1) % 1, pulse = Math.pow(1 - ph, 3);
       const mod = (a, n) => ((a % n) + n) % n;
       const sideOf = k => (Math.abs(k) & 1) ? 1 : -1;
+      /* reglas de movimiento (por ahora solo Nueva Anormalidad, ?reglas=0 las apaga): lo fijo queda quieto y lo que
+         se mueve va por el eje del viaje. Derecha avanza con la nave, izquierda viene de frente. */
+      const rules = cm.world === 'nueva-anormalidad' && !/[?&]reglas=0/.test(QS);
+      const fly = root.FLIGHT ? root.FLIGHT.k(t) * ROAD_HALF_W * 3 : 0;   // compensa la bajada de la ciudad en el vuelo
 
       /* --- overhead: gantries every 4 bars, floating signs in between (they pass above the camera and the ship) --- */
       {
@@ -663,7 +667,7 @@
         this._dirSlots(t, I, m0 + 5 * bar, win, (k, tau) => {
           const kind = kinds[mod(k, L)], o = this._dirGet('land', kind, mod(Math.floor(k / L), N), true); if (!o) return;
           const side = sideOf(k); this._place(o, tau, t, side * (W + (28 + h01(k) * 14) * PS), -10 * PS, 0);
-          o.rotation.y += t * 0.05; o.scale.setScalar(1.6 * PS);
+          if (!rules) o.rotation.y += t * 0.05; o.scale.setScalar(1.6 * PS);
         });
       }
       /* --- far parallax: giant pieces approach slowly from the horizon and fade out before they reach the lane --- */
@@ -679,6 +683,16 @@
       for (let i = 0; i < P.traffic; i++) {
         const key = TRAFFIC[i % 3], Pt = 15 + 3.5 * i, off = i * 5.3, u = ((t + off) % Pt) / Pt, n = Math.floor((t + off) / Pt);
         const o = this._dirGet('trf', key, Math.floor(i / 3), false); if (!o) continue;
+        if (rules) {
+          const side = (i & 1) ? -1 : 1, span = 900, run = span + 40;
+          const vrel = Z_PER_S * (side > 0 ? 0.3 : 1.4);                 // los alcanzás despacio / te cruzan rápido
+          const d = span - ((t * vrel + i * run / P.traffic) % run), tau = t + d / Z_PER_S, c = this._c(tau, this._tmp);
+          const lat = side * (ROAD_HALF_W + 16 + (i % 3) * 8), h = 16 + (i % 3) * 6;
+          o.position.set(c.x - this._base.x + lat, c.y - this._base.y + h + fly, -d);
+          o.rotation.set(0, side > 0 ? 0 : Math.PI, 0); o.scale.setScalar(TRAFFIC_SCALE[key] * 0.45);
+          this._dirAlpha(o, 1 - ss((d - 0.75 * span) / (0.25 * span)));
+          continue;
+        }
         const dir = ((n + i) & 1) ? 1 : -1, z = -(230 + (i % 4) * 40) * FK, bd = this._bend(t, z, 0.3);
         o.position.set((u * 2 - 1) * 300 * FK * dir + bd.x, (14 + ((i * 13) % 34) + (key === 'traffic_drone' ? Math.sin(t * 2 + i) * 2 : 0)) * FK + bd.y, z);
         o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, 0); o.scale.setScalar(TRAFFIC_SCALE[key] * FK);
@@ -690,6 +704,10 @@
         const dir = ((n + j) & 1) ? 1 : -1, z = -(190 + j * 60) * FK, bd = this._bend(t, z, 0.3);
         o.position.set((u * 2 - 1) * 220 * FK * dir + bd.x, (48 + 12 * Math.sin(u * 6 + j)) * FK + bd.y, z);
         o.rotation.set(0, dir > 0 ? -Math.PI / 2 : Math.PI / 2, Math.sin(t * 1.7 + j) * 0.18); o.scale.setScalar(2.4 * FK);
+        if (rules) {   // la manta te pasa por arriba, en el sentido del viaje
+          o.position.set(dir * (50 + j * 25) * FK * 0.5, (30 + 3 * Math.sin(u * 6 + j)) * FK + bd.y, (60 - u * 700) * FK * 0.5);
+          o.rotation.y = 0;
+        }
         this._dirAlpha(o, fadeUV(u, 0.1));
       }
       if (P.fish > 0) {
@@ -700,6 +718,10 @@
           const ang = i * 2.399, rr = (6 + (i % 4) * 3) * FK;
           o.position.set(cx + Math.cos(ang) * rr + bd.x, cy + Math.sin(ang * 1.3) * 4 * FK + Math.sin(t * 2 + i) * 1.2 * FK + bd.y, z + ((i % 5) - 2) * 5 * FK);
           o.rotation.set(0, head + Math.sin(t * 2.2 + i) * 0.25, 0); o.scale.setScalar(1.8 * FK); this._dirAlpha(o, a);
+          if (rules) {   // el cardumen acompaña y se adelanta
+            o.position.x = dir * 45 * FK + Math.cos(ang) * rr; o.position.z = (30 - u * 420) * FK + ((i % 5) - 2) * 5 * FK;
+            o.rotation.y = Math.sin(t * 2.2 + i) * 0.25;
+          }
         }
       }
       /* --- silences: the big set piece is no longer a still blob: it enters from the horizon and flies past to one side --- */
