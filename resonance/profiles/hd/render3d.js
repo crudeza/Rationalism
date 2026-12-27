@@ -809,6 +809,7 @@
         }
       }
       if (this._cine) { try { this._cine.frame(ctx); } catch (e) { if (!this._cineErr) { this._cineErr = true; console.warn('cine frame failed', e); } } }
+      if (root.FLIGHT) { this._zps = Z_PER_S; try { root.FLIGHT.apply(this, t); } catch (e) { if (!this._flErr) { this._flErr = true; console.warn('flight failed (game continues)', e); } } }
       if (this._cine && this._cine.ok && !this._cineErr) { try { this._cine.render(); } catch (e) { this._cineErr = true; console.warn('cine render failed, plain render from now on', e); this.renderer.render(this.scene, this.camera); } }
       else this.renderer.render(this.scene, this.camera);
     },
