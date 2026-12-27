@@ -1,8 +1,10 @@
-/* flight.js (fl-v1): tramo sin pista, vuelo en riel. Solo visual: no toca core.js, cue maps ni el juicio.
+/* flight.js (fl-v2): tramo sin pista, vuelo en riel. Solo visual: no toca core.js, cue maps ni el juicio.
    Todo sale del tiempo de la canción. ?vuelo=0 lo apaga; ?vuelo=test lo corre al inicio en cualquier canción. */
 (function (root) {
   const R = root.RES3D; if (!R || /[?&]vuelo=0/.test(location.search)) return;
   const TEST = /[?&]vuelo=test/.test(location.search), LAND = 1.8;
+  // altura de las torres sobre la pista durante el vuelo (la pista queda unos 35 m debajo de la nave) [TUNE]
+  const ABOVE = /[?&]torres=arriba/.test(location.search), TOP0 = ABOVE ? 4 : 30, TOPR = ABOVE ? 20 : 80;
   const WIN = { 'nueva-anormalidad': [199.958, 203.595, 232.688] }; // despegue, en vuelo, aterrizaje [TUNE]
   const ss = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
   let W = 6;
@@ -35,6 +37,7 @@
   }
   root.FLIGHT = {
     k,
+    top: h => TOP0 + h * TOPR,
     apply(res, t) {
       const a = k(t), rib = res._ribbon; if (!rib) return;
       const pa = rib.geometry.attributes.position.array; W = Math.abs(pa[0] - pa[3]) / 2 || W;
@@ -47,6 +50,19 @@
         else if (o.userData.fl) { o.userData.fl = 0; o.visible = true; }
       }
       const D = res._dir; if (D && D.pool && a > 0.2) for (const id in D.pool) if (id.startsWith('ovh/')) for (const o of D.pool[id]) o.visible = false;
+      // carteles de neón y hologramas: se abren hacia afuera y bajan para dejar libre el recorrido
+      if (D && D.pool && a > 0) {
+        const c = res._tmp;
+        for (const id in D.pool) {
+          if (!id.startsWith('neon/') && !id.startsWith('holo/')) continue;
+          for (const o of D.pool[id]) {
+            if (!o.visible) continue;
+            res._c(t - o.position.z / res._zps, c);
+            o.position.x += (o.position.x >= c.x - res._base.x ? 1 : -1) * a * W * 4;
+            o.position.y -= a * W;
+          }
+        }
+      }
       if (a > 0.2) res._pads.forEach(p => { p.mesh.visible = false; });
       if (res._ret) res._ret.position.y = Math.max(0.06, a * res.shipGroup.position.y * 0.5);
       if (!guide) { if (!a) return; makeGuide(); }

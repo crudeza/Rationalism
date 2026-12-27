@@ -529,10 +529,11 @@
       }
       for (; pi < this._pylons.length; pi++) this._pylons[pi].m.visible = false;
       const ts = this._towerStep; let ti = 0;
+      const fk = root.FLIGHT ? root.FLIGHT.k(t) : 0;   // vuelo: las torres cercanas se achican (?torres=arriba|entre)
       for (let k = Math.ceil((t - T_BACK) / ts); k * ts < t + T_VIS; k++) {
         const tau = k * ts; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
         for (let s = 0; s < 2 && ti < this._towers.length; s++, ti++) {
-          const m = this._towers[ti], top = (TW_TOP0 + h01(k * 2 + s) * TW_TOPR) * ENV_K, bot = TW_BOT * ENV_K, H = top + bot, sd = s ? 1 : -1, bw = H * 0.2 / 2.2;
+          const m = this._towers[ti], top0 = (TW_TOP0 + h01(k * 2 + s) * TW_TOPR) * ENV_K, top = fk ? lerp(top0, root.FLIGHT.top(h01(k * 2 + s)), fk) : top0, bot = TW_BOT * ENV_K, H = top + bot, sd = s ? 1 : -1, bw = H * 0.2 / 2.2;
           m.visible = true; m.userData.sd = sd; m.userData.k = k * 2 + s; m.scale.set(bw, H, bw);
           m.position.set(rx + sd * (W + (TW_GAP0 + h01(k * 3 + s + 7) * TW_GAPR) * ENV_K + 1.1 * bw), ry - bot + H / 2, z);
         }
