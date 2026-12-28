@@ -833,6 +833,7 @@
         }
       }
       if (this._cine) { try { this._cine.frame(ctx); } catch (e) { if (!this._cineErr) { this._cineErr = true; console.warn('cine frame failed', e); } } }
+      if (root.TUNNEL) { try { root.TUNNEL.apply(this, t, cm, Z_PER_S); } catch (e) { root.TUNNEL.fail(e); } }
       if (root.PARALLAX) { try { root.PARALLAX.apply(this, t, cm.world, run.ship.x); } catch (e) { root.PARALLAX.fail(e); } }
       if (root.FLIGHT) { this._zps = Z_PER_S; try { root.FLIGHT.apply(this, t); } catch (e) { if (!this._flErr) { this._flErr = true; console.warn('flight failed (game continues)', e); } } }
       if (this._cine && this._cine.ok && !this._cineErr) { try { this._cine.render(); } catch (e) { this._cineErr = true; console.warn('cine render failed, plain render from now on', e); this.renderer.render(this.scene, this.camera); } }
