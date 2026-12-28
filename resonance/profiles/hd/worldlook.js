@@ -52,6 +52,27 @@
       });
     });
   }
+  /* carteles, hologramas y el anillo lejano toman los dos colores del nivel, con tope de brillo para que no se quemen a
+     blanco. ?carteles=0 deja los colores originales. [TUNE] */
+  const SIGNS = { 'cry-me-a-reverb': [0x3f6bff, 0xa347ff], 'nueva-anormalidad': [0xff7a10, 0x6fc22a], 'ganimedes': [0x8fc8ff, 0xffaa40] };
+  const SIGNS_ON = !/[?&]carteles=0\b/.test((typeof location !== 'undefined') ? location.search : '');
+  function tintSigns(scene, id) {
+    const P = SIGNS[id]; if (!P || !SIGNS_ON) return;
+    scene.traverse(n => {
+      if (!n.isMesh || !n.material) return;
+      (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => {
+        if (!m || !m.name || !m.emissive || !m.color) return;
+        const glow = /^ENV_(GLOW_(CYAN|PINK|VIOLET)|HOLO)/.test(m.name);
+        const rim = m.name === 'ENV_DARK_METAL' && m.emissive.getHex() !== 0;   // aro del anillo gigante
+        if (!glow && !rim) return;
+        const second = rim || /PINK|VIOLET|BRIGHT/.test(m.name);
+        m.emissive.setHex(P[second ? 1 : 0]);
+        m.color.setHex(P[second ? 1 : 0]).multiplyScalar(rim ? 0.08 : 0.25);
+        if (m.userData.wlI === undefined) m.userData.wlI = m.emissiveIntensity;
+        m.emissiveIntensity = Math.min(m.userData.wlI, rim ? 0.4 : 0.6);
+      });
+    });
+  }
   function apply(res, S, id) {
     const L = LOOKS[id]; if (!L) return;
     const T = root.THREE, scene = res.scene;
@@ -62,6 +83,7 @@
     if (S.sky && S.sky.material) S.sky.material.color.setRGB(L.sky[0], L.sky[1], L.sky[2]);
     if (S.bloom) S.bloom.strength = L.bloom;
     tintTowers(scene, L);
+    tintSigns(scene, id);
     if (S.rim) S.rim.value.setRGB(L.rim[0], L.rim[1], L.rim[2]);
   }
   function grade(S, L) {
@@ -79,7 +101,7 @@
       apply(res, S, id);
       if (grade(S, L)) st.gradeFor = S.grade;
       st.world = id;
-    } else if ((++st.tick % 120) === 0) tintTowers(res.scene, L);   // towers are created lazily
+    } else if ((++st.tick % 30) === 0) { tintTowers(res.scene, L); tintSigns(res.scene, id); }   // towers are created lazily
   }
   root.WORLDLOOK = { LOOKS, sync, version: 'wl-v1' };
 })(typeof window !== 'undefined' ? window : this);

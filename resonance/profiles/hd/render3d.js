@@ -430,7 +430,7 @@
       this._bar = mkLine(this._beatMax * 2, new THREE.LineBasicMaterial({ color: 0x9fb4e8, transparent: true, opacity: 0.9 }), true);
       // pylons on both shoulders, anchored to song time so they stream past in sync with the music
       this._pylons = [];
-      const pg = new THREE.BoxGeometry(PYL_W, PYL_H, PYL_W);
+      const pg = new THREE.BoxGeometry(PYL_W * 0.22, PYL_H, PYL_W * 0.22);   // postes finos
       const pm = [new THREE.MeshBasicMaterial({ color: 0x8fb0d8, transparent: true, opacity: 0.5 }), new THREE.MeshBasicMaterial({ color: 0x8fb0d8, transparent: true, opacity: 0.5 })];
       const per = Math.ceil((T_VIS + T_BACK) / P.pylonStep) + 2;
       for (let i = 0; i < per; i++) for (let s = 0; s < 2; s++) { const m = new THREE.Mesh(pg, pm[s]); m.visible = false; this.roadGroup.add(m); this._pylons.push({ m, side: s ? 1 : -1 }); }
@@ -523,6 +523,9 @@
 
       // pylons
       const st = this._pylonStep; let pi = 0;
+      // los postes toman los dos colores del nivel (un color por lado)
+      const pc = { 'cry-me-a-reverb': [0x3f6bff, 0xa347ff], 'nueva-anormalidad': [0xc9660c, 0x4f8f1e], 'ganimedes': [0x6fa8e0, 0xd08a30] }[cm.world];
+      if (pc && this._pylons.length > 1) { this._pylons[0].m.material.color.setHex(pc[0]); this._pylons[1].m.material.color.setHex(pc[1]); }
       for (let k = Math.ceil((t - T_BACK) / st); k * st < t + T_VIS; k++) {
         const tau = k * st; this._c(tau, c); const rx = c.x - b.x, ry = c.y - b.y, z = -(tau - t) * Z_PER_S;
         for (let s = 0; s < 2 && pi < this._pylons.length; s++, pi++) { const p = this._pylons[pi]; p.m.visible = true; p.m.position.set(rx + p.side * (W + 1.5 * ROAD_K), ry + PYL_H / 2, z); }
