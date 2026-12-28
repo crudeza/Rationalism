@@ -7,12 +7,37 @@
   void main(){ vC=color; vM=mask; vU=uv; vec4 mvPosition=modelViewMatrix*vec4(position,1.0); vP=mvPosition.xyz; gl_Position=projectionMatrix*mvPosition;
   #include <fog_vertex>
   }`;
-  const FS = `uniform float uT, uLook, uStyle; uniform vec3 uBody, uWinA, uWinB, uNeonA, uNeonB; varying vec3 vC, vM, vP; varying vec2 vU;
+  const FS = `uniform float uT, uLook, uStyle, uRooms; uniform vec3 uBody, uWinA, uWinB, uNeonA, uNeonB; varying vec3 vC, vM, vP; varying vec2 vU;
   #include <fog_pars_fragment>
   float h(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5453); }
   float band(float x,float a,float b){ float w=max(fwidth(x),1e-4); return smoothstep(a-w,a+w,x)-smoothstep(b-w,b+w,x); }
   float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
     return mix(mix(h(mod(i,289.0)),h(mod(i+vec2(1,0),289.0)),f.x), mix(h(mod(i+vec2(0,1),289.0)),h(mod(i+vec2(1,1),289.0)),f.x), f.y); }
+/* interior mapping: cada ventana es un cuarto falso (caja + una capa plana a media profundidad). El rayo de la camara
+     se pasa a coordenadas de la pared (u, v, hondo) con las derivadas, asi no hacen falta tangentes. */
+  vec3 room(vec2 f, vec2 id, float z, vec2 cell, vec3 d, vec3 lamp, float on){
+    const float D=1.1;
+    vec3 o=vec3(f*cell,0.0);
+    d.x=abs(d.x)<1e-4?1e-4:d.x; d.y=abs(d.y)<1e-4?1e-4:d.y; d.z=max(d.z,1e-3);
+    float tx=((d.x>0.0?cell.x:0.0)-o.x)/d.x, ty=((d.y>0.0?cell.y:0.0)-o.y)/d.y, tz=D/d.z;
+    float t=min(tz,min(tx,ty));
+    vec3 p=o+d*t; vec2 rid=mod(id,61.0)+z*7.0; float r=h(rid+5.0);
+    float shade; vec3 q=vec3(p.xy/cell,p.z/D);
+    if(t==tz){ shade=0.50+0.25*r; shade*=1.0-0.35*band(fract(q.x*(2.0+floor(r*3.0))),0.0,0.12); }        // fondo con paneles
+    else if(t==ty){ shade=d.y>0.0?0.75:0.30; if(d.y>0.0) shade+=1.3*band(q.x,0.3,0.7)*band(q.z,0.3,0.6); } // techo con luz / piso
+    else shade=0.38;
+    shade*=1.0-0.45*q.z;
+    float tm=D*(0.35+0.3*h(rid+9.0))/d.z;                                                                // capa plana: muebles, racks, gente
+    if(tm<t){
+      vec2 m=(o+d*tm).xy/cell; float k=floor(m.x*4.0), hh=h(rid+k*13.0), s=0.0;
+      if(uStyle>0.5&&uStyle<1.5) s=step(0.55,hh)*step(m.y,0.75)*(1.0-0.6*band(fract(m.y*7.0),0.0,0.25));  // estanterias industriales
+      else s=step(0.5,hh)*step(m.y,0.22+0.22*h(rid+k));                                                   // muebles bajos
+      if(h(rid+17.0)>0.82){ vec2 b=m-vec2(0.25+0.5*h(rid+21.0),0.0);
+        s=max(s,max(step(abs(b.x),0.07)*step(b.y,0.52),step(length(b*vec2(1.0,1.4)-vec2(0.0,0.84)),0.075))); } // silueta de alguien
+      shade=mix(shade,0.07,clamp(s,0.0,1.0));
+    }
+    return lamp*shade*mix(0.10,1.0,on);
+  }
   void main(){
     float bodyK=step(vC.r+vC.g+vC.b,0.25);
     vec3 base=mix(vC, uBody*(vC.b/0.075), bodyK*uLook);
@@ -24,9 +49,24 @@
       float far=clamp(max(fwidth(g.x),fwidth(g.y))*1.5-0.3,0.0,1.0);
       float floorOn=step(0.45,h(vec2(mod(id.y,61.0),z)));
       float lit=step(0.62,h(mod(id,61.0)+z*17.0))*(0.35+0.65*floorOn);
-      float win=band(f.x,0.08,0.92)*band(f.y,0.22,0.62);
+      float win=band(f.x,0.08,0.92)*band(f.y,0.16,0.80);
       vec3 wc=mix(mix(vec3(0.25,0.75,1.0),uWinA,uLook),mix(vec3(0.95,0.35,1.0),uWinB,uLook),step(0.8,h(mod(id.yx,61.0)+3.0)));
-      c=mix(c+wc*lit*win*1.15, c+vec3(0.05,0.11,0.18), far);
+      vec3 flatW=c+wc*lit*win*1.15, nearW=flatW;
+      if(uRooms>0.5&&far<0.999){
+        vec3 p1=dFdx(vP), p2=dFdy(vP); vec2 a1=dFdx(vU), a2=dFdy(vU);
+        float det=a1.x*a2.y-a2.x*a1.y;
+        if(abs(det)>1e-9){
+          vec3 Tu=(p1*a2.y-p2*a1.y)/det, Tv=(p2*a1.x-p1*a2.x)/det, nw=normalize(cross(p1,p2)), vd=normalize(vP);
+          if(dot(nw,vd)>0.0) nw=-nw;
+          vec3 d=vec3(dot(vd,Tu)/max(dot(Tu,Tu),1e-8), dot(vd,Tv)/max(dot(Tv,Tv),1e-8), -dot(vd,nw)/max(length(Tu),1e-6));
+          vec3 inside=room(f,id,z,vec2(1.1,1.5),d,wc,lit);
+          float fres=pow(1.0-clamp(-dot(vd,nw),0.0,1.0),3.0);
+          inside+=mix(vec3(0.10,0.22,0.40),uNeonA,uLook*0.6)*(0.04+0.35*fres);   // reflejo del vidrio
+          inside*=1.0-0.85*band(f.x,0.485,0.515);                                  // parante de la ventana
+          nearW=mix(c,inside*1.35,win);
+        }
+      }
+      c=mix(nearW, c+vec3(0.05,0.11,0.18), far);
       c+=vec3(0.10,0.16,0.30)*band(f.y,0.90,0.96)*(1.0-far);
       float run=fract(vU.y/22.0-uT*0.35+vM.z);
       c+=mix(vec3(0.2,0.9,1.0),uNeonA,uLook)*band(fract(vU.x/7.0),0.48,0.52)*(0.25+1.6*smoothstep(0.82,1.0,run));
@@ -47,7 +87,7 @@
   }`;
 
   function create(T, originals) {
-    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 }, uLook: { value: 0 }, uStyle: { value: 0 }, uBody: { value: new T.Color() }, uWinA: { value: new T.Color() }, uWinB: { value: new T.Color() }, uNeonA: { value: new T.Color() }, uNeonB: { value: new T.Color() } }]), vertexShader: VS, fragmentShader: FS, fog: true });
+    const mat = new T.ShaderMaterial({ uniforms: T.UniformsUtils.merge([T.UniformsLib.fog, { uT: { value: 0 }, uLook: { value: 0 }, uStyle: { value: 0 }, uRooms: { value: /[?&]ventanas=0/.test(typeof location !== 'undefined' ? location.search : '') ? 0 : 1 }, uBody: { value: new T.Color() }, uWinA: { value: new T.Color() }, uWinB: { value: new T.Color() }, uNeonA: { value: new T.Color() }, uNeonB: { value: new T.Color() } }]), vertexShader: VS, fragmentShader: FS, fog: true });
     mat.extensions.derivatives = true;
     /* per-song palette, set by worldlook.js; uLook = 0 keeps the original cyan / magenta city */
     root.TOWERKIT.look = p => {
