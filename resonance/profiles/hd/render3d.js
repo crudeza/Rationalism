@@ -792,6 +792,8 @@
         this.shipGroup.rotation.set(run.pitch, 0, run.roll);
       } else this.shipGroup.visible = false;
 
+      if (root.AURA) { try { root.AURA.apply(this, t, cm, run); } catch (e) { root.AURA.fail(e); } }
+
       /* centre reticle: a small diamond on the road at the ship's centre line = the only point the gates judge */
       if (!this._ret) {
         this._ret = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.26, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
@@ -836,6 +838,7 @@
         }
       }
       if (this._cine) { try { this._cine.frame(ctx); } catch (e) { if (!this._cineErr) { this._cineErr = true; console.warn('cine frame failed', e); } } }
+      if (root.FAUNA) { try { root.FAUNA.apply(this, t, cm, Z_PER_S); } catch (e) { root.FAUNA.fail(e); } }
       if (root.TUNNEL) { try { root.TUNNEL.apply(this, t, cm, Z_PER_S); } catch (e) { root.TUNNEL.fail(e); } }
       if (root.PARALLAX) { try { root.PARALLAX.apply(this, t, cm.world, run.ship.x); } catch (e) { root.PARALLAX.fail(e); } }
       if (root.FLIGHT) { this._zps = Z_PER_S; try { root.FLIGHT.apply(this, t); } catch (e) { if (!this._flErr) { this._flErr = true; console.warn('flight failed (game continues)', e); } } }
