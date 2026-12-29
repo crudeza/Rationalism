@@ -130,7 +130,7 @@
     const tx = Math.max(-1, Math.min(1, run.target.x));
     const f = run.flights[run.fi];
     if (f && !run.flight && t >= f.t0) { run.flight = { f }; run.flying = true; run.events.push({ type: 'takeoff', t }); }
-    run.ship.x = tx; run.ship.y = 0;
+    run.ship.x = run.lanes ? run.ship.x + ([-.75,-.25,.25,.75][run.lane] - run.ship.x) * Math.min(1, dt * 25) : tx; run.ship.y = 0;
     if (run.flight) {
       const F = run.flight.f;
       if (F.land !== null && t >= F.land) { // landing: first frame at or after the downbeat
@@ -142,6 +142,7 @@
     const cf = run.cfg;
     for (; run.next < run.cues.length; run.next++) {
       const c = run.cues[run.next], tj = c.t + cf.calib;
+      if (run.lanes) { if (c.state !== 'pending') continue; if (t > tj + cf.good) { grade(run, c, 'miss'); continue; } break; }
       if (c.type === 'pulse') {
         let bi = -1, bd = 9; // look for a press within the good window
         run.presses.forEach((p, i) => { const e = Math.abs(p - tj); if (e <= cf.good && e < bd) { bd = e; bi = i; } });
@@ -196,6 +197,6 @@
     const r = result(run); r.landings = run.landings; r.flights = run.flights.length; r.outro = run.flights.filter(f => f.land === null).length; r.flips = run.flipCount; r.maxDt = 0; return r;
   }
 
-  root.RES = { buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, HIT_CORE, LADDER_MAX, LADDER_START, GRACE_S, STRICT_S };
+  root.RES = { grade, buildFlights, flipPlan, createRun, step, press, result, makeBot, simulate, inSilence, BASE_SPEED, HIT_CORE, LADDER_MAX, LADDER_START, GRACE_S, STRICT_S };
   if (typeof module !== 'undefined') module.exports = root.RES;
 })(typeof window !== 'undefined' ? window : globalThis);
