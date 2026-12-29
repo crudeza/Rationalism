@@ -24,7 +24,7 @@ body.play #pulse{display:block}
 small{opacity:.7}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 </style></head><body>
-<div id="ver">RESONANCE rd-v25</div><div id="err"></div>
+<div id="ver">RESONANCE rd-v26</div><div id="err"></div>
 <canvas id="c3d"></canvas>
 <canvas id="c"></canvas>
 <button id="pulse">ROLL</button>
@@ -89,10 +89,11 @@ small{opacity:.7}
 <script src="profiles/hd/weather.js"></script>
 <script src="profiles/hd/roadfx.js"></script>
 <script src="core/core.js"></script>
+<script src="core/lanes.js"></script>
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='rd-v25', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v26', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
