@@ -1,21 +1,19 @@
-/* Modo carriles (?modo=carriles): 4 carriles D F J K, juicio por tiempo. Sin el parametro no hace nada. */
+/* Modo carriles (?modo=carriles): 4 carriles D F J K; cuenta si la nave esta en el carril al pasar. Sin el parametro no hace nada. */
 (function(root){
 if(!/[?&]modo=carriles\b/.test((root.location||{}).search||'')&&!root.LANES_FORCE)return;
 const RES=root.RES,X=[-.75,-.25,.25,.75],COL=['#00f0ff','#66ff00','#ff8800','#ff2e97'],KEYS=['KeyD','KeyF','KeyJ','KeyK'];
 let run=null,ac=null;const mk=RES.createRun,press0=RES.press;
 RES.createRun=function(cm,tier,opt){const r=mk(cm,tier,opt);let prev=1;
   r.cues.forEach(c=>{const l=c.type==='ring'?Math.max(0,Math.min(3,Math.floor((c.x+1)*2))):3-prev;c.lane=prev=l;c.type='ring';c.x=X[l];c.y=0});
-  r.lanes=true;r.lane=1;r.score=0;r.od=0;r.odUntil=0;r.miss0=0;r.stray=0;r.cfg.span=.2/r.cfg.core;return run=r};
+  r.lanes=true;r.arm=[];r.cfg.good=.15;r.cfg.perfect=.07;r.cfg.strict=0;r.take=(c,tj)=>take(r,c,tj);r.lane=1;r.score=0;r.od=0;r.odUntil=0;r.miss0=0;r.stray=0;r.cfg.span=.2/r.cfg.core;return run=r};
 const mult=(r,t)=>(1+Math.min(3,Math.floor(r.stats.combo/10)))*(t<r.odUntil?2:1);
-RES.press=function(r,t,l){
+function take(r,c,tj){
+  if(r.lane!==c.lane)return RES.grade(r,c,'miss');
+  RES.grade(r,c,'perfect');r.score+=100*mult(r,tj);r.od=Math.min(100,r.od+4.5);say('PERFECT',COL[c.lane]);tone(520+c.lane*130,.07,'triangle',.12);flash(c.lane,COL[c.lane])}
+RES.press=function(r,t,l){ // las teclas solo mueven la nave; sin carril = ROLL (overdrive)
   if(!r.lanes)return press0(r,t);
-  if(l==null){if(r.od>=40&&t>=r.odUntil){r.od-=40;r.odUntil=t+6;say('OVERDRIVE x2','#0ff')}return}
-  r.lane=l;let best=null,bd=r.cfg.good;
-  for(let i=r.next;i<r.cues.length;i++){const c=r.cues[i],d=Math.abs(c.t+r.cfg.calib-t);if(c.t-t>.5)break;if(c.lane===l&&c.state==='pending'&&d<=bd){best=c;bd=d}}
-  if(best){const g=bd<=r.cfg.perfect?'perfect':'good';RES.grade(r,best,g);r.score+=(g==='perfect'?100:60)*mult(r,t);r.od=Math.min(100,r.od+(g==='perfect'?4.5:3));
-    say(g==='perfect'?'PERFECT':'BIEN',COL[l]);tone(520+l*130,.07,'triangle',.12);flash(l,COL[l])}
-  else if(t>=r.cm.startMark&&!r.flying){ // toque en falso: cuenta como fallo de la frase
-    const p=r.cm.phrases.find(p=>t>=p.t0&&t<p.t1);r.stray++;if(p){RES.grade(r,{phrase:p.id,t},'miss');r.miss0=r.stats.miss}fail(l,'FALSO')}
+  if(l!=null){r.lane=l;return}
+  if(r.od>=40&&t>=r.odUntil){r.od-=40;r.odUntil=t+6;say('OVERDRIVE x2','#0ff')}
 };
 if(!root.document)return;
 function tone(f,d,type,v){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain(),n=ac.currentTime;o.type=type;o.frequency.value=f;g.gain.setValueAtTime(v,n);g.gain.exponentialRampToValueAtTime(.001,n+d);o.connect(g).connect(ac.destination);o.start(n);o.stop(n+d)}catch(e){}}

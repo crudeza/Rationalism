@@ -142,7 +142,7 @@
     const cf = run.cfg;
     for (; run.next < run.cues.length; run.next++) {
       const c = run.cues[run.next], tj = c.t + cf.calib;
-      if (run.lanes) { if (c.state !== 'pending') continue; if (t > tj + cf.good) { grade(run, c, 'miss'); continue; } break; }
+      if (run.lanes) { if (c.state !== 'pending') continue; if (t < tj) break; run.take(c, tj); continue; }
       if (c.type === 'pulse') {
         let bi = -1, bd = 9; // look for a press within the good window
         run.presses.forEach((p, i) => { const e = Math.abs(p - tj); if (e <= cf.good && e < bd) { bd = e; bi = i; } });
