@@ -2,7 +2,7 @@
    de la escalera y late en cada pulso. Solo decoracion: ?aura=0 lo apaga. [TUNE] */
 (function (root) {
   'use strict';
-  const OFF = /[?&]aura=0/.test(location.search);
+  const OFF = /[?&]aura=0/.test(location.search) || (/modo=carriles/.test(location.search) && !/[?&]aura=1/.test(location.search));
   const COL = { 'cry-me-a-reverb': [0x6f8cff, 0xc070ff], 'nueva-anormalidad': [0xffa030, 0x9dff3a], 'ganimedes': [0xbfe6ff, 0xffc070] };
   const ARCS = 9, SEG = 7, LOOPS = 4, PTS = 48;
   let S = null, dead = false;
