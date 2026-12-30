@@ -2,9 +2,9 @@
    Oculta decoracion sobre la pista y los gates viejos. ?deco=1 devuelve la decoracion. */
 (function(root){
 const A=root.RES3D,T=root.THREE;if(!A||!T)return;
-const draw=A.render,X=[-.75,-.25,.25,.75],COL=[0x00f0ff,0x66ff00,0xff8800,0xff2e97],DECO=/[?&]deco=1/.test(location.search),FAR=4.5,SEE=3.2;let S=null,dead=false;
+const draw=A.render,X=[-.75,-.25,.25,.75],COL=[0x00f0ff,0x66ff00,0xff8800,0xff2e97],DECO=/[?&]deco=1/.test(location.search),FAR=9,SEE=3.2;let S=null,dead=false;
 function mat(c,o,top){const m=new T.MeshBasicMaterial({color:c,transparent:true,opacity:o,depthWrite:false,depthTest:!top,side:T.DoubleSide,fog:false});m.userData.legacy=true;return m}
-function make(){const ad=A.fxAdapter(),g=new T.Group(),w=ad.laneOffset(.5),N=64;
+function make(){const ad=A.fxAdapter(),g=new T.Group(),w=ad.laneOffset(.5),N=128;
  const add=(m,order)=>{m.frustumCulled=false;m.renderOrder=order;g.add(m);return m};
  const strip=(x,c,o,half,lift,order)=>{const geo=new T.BufferGeometry(),idx=[];geo.setAttribute('position',new T.BufferAttribute(new Float32Array(N*6),3));
   for(let i=0;i<N-1;i++){const a=i*2;idx.push(a,a+1,a+2,a+1,a+3,a+2)}geo.setIndex(idx);add(new T.Mesh(geo,mat(c,o)),order);return{geo,x,half,lift}};
@@ -31,6 +31,6 @@ function update(run,t){const{N,ad,w}=S,v=new T.Vector3();
  S.pads.forEach((p,i)=>{at(p.position,0,ad.laneOffset(X[i]),.09);p.scale.setScalar(i===next?1.2:1);p.material.opacity=i===next?1:.55})}
 function hide(o,v){if(o)o.visible=v}
 A.render=function(ctx){const on=!!(ctx.run&&ctx.run.lanes);
- if(!dead){try{if(on&&!S)S=make();if(S){S.g.visible=on;if(on){update(ctx.run,ctx.t);hide(A.cueGroup,false);hide(A._streaks,false);if(!DECO)hide(A.dirGroup,false)}else{hide(A.cueGroup,true);hide(A.dirGroup,true)}}}
+ if(!dead){try{if(on&&!S)S=make();if(S){S.g.visible=on;if(on){update(ctx.run,ctx.t);hide(A.roadGroup,false);hide(A.cueGroup,false);hide(A._streaks,false);if(!DECO)hide(A.dirGroup,false)}else{hide(A.roadGroup,true);hide(A.cueGroup,true);hide(A.dirGroup,true)}}}
   catch(e){dead=true;if(S)S.g.visible=false;console.warn('carriles 3d off',e)}}return draw.apply(this,arguments)};
 })(window);
