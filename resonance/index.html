@@ -24,7 +24,7 @@ body.play #pulse{display:block}
 small{opacity:.7}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 </style></head><body>
-<div id="ver">RESONANCE rd-v30</div><div id="err"></div>
+<div id="ver">RESONANCE rd-v31</div><div id="err"></div>
 <canvas id="c3d"></canvas>
 <canvas id="c"></canvas>
 <button id="pulse">ROLL</button>
@@ -74,6 +74,7 @@ small{opacity:.7}
 <script src="vendor/three-r128/ShaderPass.js"></script>
 <script src="vendor/three-r128/MaskPass.js"></script>
 <script src="vendor/three-r128/UnrealBloomPass.js"></script>
+<script>/* carriles: apaga arcos, fauna, clima y reflejo para leer las notas (?deco=1 los deja) */if(/modo=carriles/.test(location.search)&&!/[?&]deco=1/.test(location.search)){let q=location.search;['arcos','fauna','fx','reflect'].forEach(k=>{if(!new RegExp('[?&]'+k+'=').test(q))q+='&'+k+'=0'});history.replaceState(null,'',location.pathname+q+location.hash)}</script>
 <script src="profiles/hd/render3d.js"></script>
 <script src="profiles/hd/flight.js"></script>
 <script src="profiles/hd/parallax.js"></script>
@@ -95,7 +96,7 @@ small{opacity:.7}
 <script src="core/progression.js"></script>
 <script src="core/cine.js"></script>
 <script>
-const VER='rd-v30', $=id=>document.getElementById(id), logEl=$('log');
+const VER='rd-v31', $=id=>document.getElementById(id), logEl=$('log');
 const log=s=>{logEl.textContent+=s+' · '};
 function showErr(e){const b=$('err');b.style.display='block';b.textContent=VER+' ERROR: '+(e&&e.stack||e)}
 addEventListener('error',e=>showErr(e.error||e.message));addEventListener('unhandledrejection',e=>showErr(e.reason));
